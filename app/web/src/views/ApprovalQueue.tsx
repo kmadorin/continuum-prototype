@@ -14,7 +14,7 @@
 // SECURITY: read-only polling + action-via-backend. No key material in the browser.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ActiveContract } from '../../../ledger-client/src/types';
-import { useLedger, T, R, DEMO, positionNav, atClearing, shortParty, type SubmitResult } from '../lib/useLedger';
+import { useLedger, T, R, DEAL_ID, DEMO, positionNav, atClearing, shortParty, type SubmitResult } from '../lib/useLedger';
 import { useSession } from '../state/WalletSession';
 import { fmtM, fmtPct } from './shared';
 
@@ -145,7 +145,11 @@ export function usePendingApprovals(): { items: PendingItem[]; refresh: () => vo
           });
         }
         // A pending LPACConsentRequest addressed to this LPAC (gp-signed).
-        const reqs = (await L.myAcs(CONSENT_REQ.r).catch(() => [])).filter((c) => c.args.lpac === me);
+        // Epoch-scope it: LPACConsentRequest carries a dealId (Consent.daml:10), and without this
+        // a prior run's waiver request queues up as pending on a fresh deal.
+        const reqs = (await L.myAcs(CONSENT_REQ.r).catch(() => [])).filter(
+          (c) => c.args.lpac === me && c.args.dealId === DEAL_ID,
+        );
         for (const req of reqs) {
           out.push({
             id: req.contractId,

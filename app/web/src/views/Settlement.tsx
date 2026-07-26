@@ -171,15 +171,48 @@ export default function Settlement() {
     ? `${fmtM(settled.totalUnits)} (${totalUnitsNum.toLocaleString()})`
     : '—';
 
+  // The LPAC is not in `room`, so its artifact is the FairnessDisclosure — a DIFFERENT contract
+  // id from the receipt the other four windows show. Claiming "the same id in every window"
+  // there stated the atomicity proof falsely on the oversight seat. All three strings live here
+  // so the two seats' wording cannot drift apart again.
+  const copy = settled.isReceipt
+    ? {
+        idLabel: 'Settlement receipt id — identical in every window',
+        strip: (
+          <>
+            Receipt <span className="mono">{settled.sharedId}</span> — the same on-ledger contract in every
+            window.
+          </>
+        ),
+        proof: (
+          <>
+            Same id in the buyer, exiting-LP, rolling-LP and GP windows = the same on-ledger contract from the
+            same atomic transaction. Not five animations — one Close.
+          </>
+        ),
+      }
+    : {
+        idLabel: 'Fairness disclosure id (LPAC scoped view)',
+        strip: (
+          <>
+            Fairness disclosure <span className="mono">{settled.sharedId}</span> — your scoped artifact from the
+            same atomic Close.
+          </>
+        ),
+        proof: (
+          <>
+            Your scoped oversight artifact, created in the same atomic transaction as the room's settlement
+            receipt — aggregates only, never per-LP inputs. One Close, one transaction.
+          </>
+        ),
+      };
+
   // Dismissed: the deal stays visibly settled, and the takeover is one click away again.
   if (dismissed) {
     return (
       <div className="awaiting-strip settled-strip" role="status">
         <span className="chip ok">Settled · atomic close</span>
-        <span className="hint">
-          Receipt <span className="mono">{settled.sharedId}</span> — the same on-ledger contract in every
-          window.
-        </span>
+        <span className="hint">{copy.strip}</span>
         <button type="button" className="btn ghost" onClick={() => setDismissed(false)}>
           View settlement
         </button>
@@ -211,14 +244,9 @@ export default function Settlement() {
         <h1 className="settled-title">SETTLED</h1>
 
         <div className="settled-idblock">
-          <span className="settled-idlabel">
-            {settled.isReceipt ? 'Settlement receipt id — identical in every window' : 'Fairness disclosure id (LPAC scoped view)'}
-          </span>
+          <span className="settled-idlabel">{copy.idLabel}</span>
           <code className="settled-id mono" data-testid="settled-id">{settled.sharedId}</code>
-          <span className="hint">
-            Same id in the buyer, exiting-LP, rolling-LP and GP windows = the same on-ledger contract from the
-            same atomic transaction. Not five animations — one Close.
-          </span>
+          <span className="hint">{copy.proof}</span>
         </div>
 
         <dl className="kv settled-facts">

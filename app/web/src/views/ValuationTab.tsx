@@ -29,10 +29,11 @@ const FALLBACK = {
   asOfDate: '2026-06-30',
   agent: '',
 } as const;
-const CLEARING_PCT = 0.96;
+// Indicative marker only, used until the GP publishes a real clearingPrice. Sourced from the
+// same constant the signed commands use, so the indicative bar cannot drift from the demo price.
+const CLEARING_PCT = Number(DEMO.clearingPct);
 const VALUER_NAME = 'Kroll Valuation Services';
 const DOC_NAME = 'valuation-report';
-const UNITS_ISSUED = Number(DEMO.psaPrice); // 480,000,000 units @ $1.00 — the PSA price
 
 // On-chain NAV is expressed in the demo's scaled units; the report carries the
 // institutional figures directly (navLow 480000000.0 / navHigh 520000000.0).
@@ -59,10 +60,21 @@ function PdfGlyph() {
 
 export default function ValuationTab({
   report,
+  clearingPrice = null,
+  unitsIssued = null,
   onNavigate,
 }: {
   /** This party's on-chain ValuationReport (latest), or null if unobservable. */
   report: ActiveContract | null;
+  /**
+   * THIS epoch's on-ledger clearing price (`deal.args.clearingPrice`), or null if the GP has
+   * not set one. Never a DEMO constant: the tab previously asserted "the negotiated clearing
+   * price of $480.0M" off a hardcoded 0.96 whenever a report existed, which on a fresh deal
+   * claimed a negotiated price while the KPI tile correctly read "Pending Auction".
+   */
+  clearingPrice?: number | null;
+  /** Units actually issued, from this epoch's SettlementReceipt. Null until the Close settles. */
+  unitsIssued?: number | null;
   /** Switch the Deal Page to another tab (used by the provenance strip). */
   onNavigate?: (tab: 'settlement') => void;
 }) {
@@ -85,7 +97,11 @@ export default function ValuationTab({
   const navLow = num(a.navLow, FALLBACK.navLow);
   const navHigh = num(a.navHigh, FALLBACK.navHigh);
   const mid = (navLow + navHigh) / 2;
-  const clearing = mid * CLEARING_PCT;
+  // Only a price the GP actually published on-ledger counts as "negotiated". Absent that, the
+  // bar shows the indicative CLEARING_PCT marker but the copy must not claim a negotiation.
+  const priced = clearingPrice != null;
+  const clearingPct = clearingPrice ?? CLEARING_PCT;
+  const clearing = mid * clearingPct;
   const asOfDate = (a.asOfDate as string) || manifest?.date || FALLBACK.asOfDate;
   const agentParty = (a.agent as string) || FALLBACK.agent;
   // Resolve the valuer's display name from the registry custodians if a valuer
@@ -131,16 +147,21 @@ export default function ValuationTab({
         <div className="panel-head">
           <h2>Independent NAV range{onChain ? '' : ' (indicative)'}</h2>
           <span className="ph-meta">
-            NAV {fmtM(mid)} · clearing {fmtM(clearing)} ({Math.round(CLEARING_PCT * 100)}%)
+            NAV {fmtM(mid)} · {priced ? 'clearing' : 'indicative'} {fmtM(clearing)} ({Math.round(clearingPct * 100)}%)
           </span>
         </div>
         <div className="panel-body">
-          <NavRangeBar navLow={navLow} navHigh={navHigh} mid={mid} clearing={clearing} clearingPct={CLEARING_PCT} />
+          <NavRangeBar navLow={navLow} navHigh={navHigh} mid={mid} clearing={clearing} clearingPct={clearingPct} />
           <p className="hint" style={{ margin: '16px 0 0' }}>
-            {onChain ? (
+            {onChain && priced ? (
               <>
                 The negotiated clearing price of {fmtM(clearing)} sits at the floor of the independent range
-                ({fmtM(navLow)}–{fmtM(navHigh)}) — {Math.round(CLEARING_PCT * 100)}% of the {fmtM(mid)} headline NAV.
+                ({fmtM(navLow)}–{fmtM(navHigh)}) — {Math.round(clearingPct * 100)}% of the {fmtM(mid)} headline NAV.
+              </>
+            ) : onChain ? (
+              <>
+                Anchored independent range {fmtM(navLow)}–{fmtM(navHigh)} (headline {fmtM(mid)}). No clearing
+                price is on-ledger yet — the auction sets it, and the marker above is indicative only.
               </>
             ) : (
               <>
@@ -217,12 +238,14 @@ export default function ValuationTab({
         </div>
       )}
 
-      {/* 4 · provenance strip (only once the report is anchored) ------------- */}
-      {onChain && (
+      {/* 4 · provenance strip — only once units have ACTUALLY been issued. Gating this on the
+             report alone asserted a completed issuance from a DEMO constant on a deal that had
+             not closed (and, on a dirty epoch, had not even opened). ---------------------- */}
+      {onChain && unitsIssued != null && (
         <div className="callout val-provenance">
           <div className="ct">Provenance</div>
           <p>
-            {UNITS_ISSUED.toLocaleString()} CV units were issued under an IssuanceBasis referencing this report's
+            {unitsIssued.toLocaleString()} CV units were issued under an IssuanceBasis referencing this report's
             hash.{' '}
             <button type="button" className="link-mono" onClick={() => onNavigate?.('settlement')}>
               View the settlement <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />

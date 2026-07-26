@@ -75,7 +75,17 @@ export function deriveStages(
 }
 
 /** One-liner steering the signed-in role at the current lifecycle stage. */
-function whatNext(role: Role, activeLabel: string | null): string {
+function whatNext(role: Role, activeLabel: string | null, hasDeal: boolean): string {
+  // BEFORE the room exists there is no stage to steer by, and the stepper cannot supply one:
+  // the independent valuation is auto-anchored on boot, so `Valuation` is already `done` and
+  // `LPAC Consent` is the first active stage from the very start. Every seat was therefore
+  // told to await a consent for a deal that did not exist, and the GP's actual first action
+  // (Open closing room) was named by a stage label that can never be active.
+  if (!hasDeal) {
+    return role === 'gp'
+      ? 'Open the closing room on the Valuation tab to start the deal — it is the request for the independent valuation and it opens the room to every seat.'
+      : 'Waiting on the GP to open the closing room. Nothing is on-ledger for this deal yet.';
+  }
   if (!activeLabel) return 'Deal closed — the settlement receipt is anchored on-ledger. Verify it in the Ledger tab.';
   const m: Record<string, Partial<Record<Role, string>>> = {
     Valuation: {
@@ -337,7 +347,7 @@ export default function DealPage() {
         {tab === 'overview' && (
           <OverviewTab
             role={role}
-            whatNext={whatNext(role ?? 'gp', activeLabel)}
+            whatNext={whatNext(role ?? 'gp', activeLabel, !!deal)}
             feed={feed}
             hasApprovals={approvals.length > 0}
           />
@@ -345,7 +355,12 @@ export default function DealPage() {
 
         {tab === 'valuation' && (
           <div className="stack g4">
-            <ValuationTab report={pick(valuations)} onNavigate={setTab} />
+            <ValuationTab
+              report={pick(valuations)}
+              clearingPrice={deal?.args.clearingPrice != null ? Number(deal.args.clearingPrice) : null}
+              unitsIssued={receipt ? Number(receipt.args.totalUnits) : null}
+              onNavigate={setTab}
+            />
             <Advisor embedded={['clearing']} />
           </div>
         )}

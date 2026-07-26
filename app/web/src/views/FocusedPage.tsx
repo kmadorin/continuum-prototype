@@ -58,12 +58,19 @@ function miniStages(role: Role, f: Facts): Stage[] {
   };
 
   switch (role) {
+    // `closed` is already epoch-scoped (stage + this epoch's receipt). `ownUnits` is NOT
+    // epoch-separable — the unit instrument id never rotates — so it must not mark a cue done:
+    // a prior run's units lit "Price disclosed" and "Closed" green while the status chip read
+    // "—" because the correctly-scoped deal was null. `ownUsdc` is safe (USDC-{n} rotates).
+    // Three cues need three distinct terms: keying both 'Price disclosed' and 'Closed' off the
+    // same boolean collapsed this to two reachable states and lit 'Price disclosed' from the
+    // close rather than from the price. The bid window is open once the deal exists.
     case 'buyer':
-      return build(['Bid open', 'Price disclosed', 'Closed'], [priceSet, closed || f.ownUnits > 0, closed || f.ownUnits > 0]);
+      return build(['Bid open', 'Price disclosed', 'Closed'], [!!f.deal, priceSet, closed]);
     case 'lpExiting':
       return build(['Price set', 'Elected', 'Settled'], [priceSet, f.ownElection, closed || f.ownUsdc > 0]);
     case 'lpRolling':
-      return build(['Price set', 'Elected', 'Closed'], [priceSet, f.ownElection, closed || f.ownUnits > 0]);
+      return build(['Price set', 'Elected', 'Closed'], [priceSet, f.ownElection, closed]);
     case 'lpac':
       return build(['Pre-consent', 'Consented', 'Closed'], [consented, closed, closed]);
     default:
