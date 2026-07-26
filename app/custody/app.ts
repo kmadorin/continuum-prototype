@@ -158,6 +158,16 @@ const CONTENT_TYPES: Record<string, string> = {
   '.pdf': 'application/pdf',
 };
 
+// The only ledger paths the browser may reach through /api, each with the body rewrite it MUST
+// pass through. One table, so the allowlist and the party-forcing cannot disagree: adding a
+// proxied POST here forces a decision about scoping it instead of silently forwarding it
+// unforced. `null` = nothing to rewrite (GET, no body).
+const ACS_PATH = '/v2/state/active-contracts';
+const PROXIED: Record<string, ((body: any, party: string) => any) | null> = {
+  '/v2/state/ledger-end': null,
+  [ACS_PATH]: forceParty,
+};
+
 export function createApp(deps: AppDeps) {
   const app = new Hono();
   const fetchImpl = deps.fetchImpl ?? globalThis.fetch.bind(globalThis);
@@ -177,7 +187,7 @@ export function createApp(deps: AppDeps) {
   // uncached: it is a tiny GET, must stay fresh (callers assert its offset advances), and the
   // client already dedups its parallel ledger-end GETs in-flight.
   const readCacheKey = (rest: string, party: string): string | null =>
-    rest === '/v2/state/active-contracts' ? `ac:${party}` : null;
+    rest === ACS_PATH ? `ac:${party}` : null;
   // Bust EVERY party's snapshot on any write, not just the actor's: a write commonly creates
   // (or archives) contracts observed by OTHER seats — e.g. the LPAC's RecordConsent archives the
   // deal the GP then reads to OpenElections. Actor-only busting left cross-seat readers serving a
@@ -300,7 +310,13 @@ export function createApp(deps: AppDeps) {
     if (!s) return c.json({ error: 'unauthenticated' }, 401);
 
     const url = new URL(c.req.url);
-    const rest = url.pathname.replace(/^\/api/, '');
+    // Normalize BEFORE matching, then DEFAULT-DENY. Anything unmatched used to forward verbatim
+    // with the M2M token (which carries CanReadAsAnyParty + ParticipantAdmin on devnet), so a
+    // trailing slash was enough to read another seat's projection. The browser needs only these
+    // reads — every write goes through /action, custody-signed.
+    const rest = url.pathname.replace(/^\/api/, '').replace(/\/+$/, '');
+    if (!Object.hasOwn(PROXIED, rest)) return c.json({ error: 'not proxied' }, 404);
+    const rewrite = PROXIED[rest];
     const target = `${deps.ledgerBase}${rest}${url.search}`;
     const method = c.req.method;
     const token = await deps.token();
@@ -309,7 +325,7 @@ export function createApp(deps: AppDeps) {
     let bodyText: string | undefined;
     if (method !== 'GET' && method !== 'HEAD') {
       const raw = await c.req.json().catch(() => null);
-      const payload = rest === '/v2/state/active-contracts' && raw ? forceParty(raw, s.party) : raw;
+      const payload = rewrite && raw ? rewrite(raw, s.party) : raw;
       bodyText = JSON.stringify(payload ?? {});
       headers['Content-Type'] = 'application/json';
     }
@@ -600,9 +616,17 @@ export function createApp(deps: AppDeps) {
       });
       const raw = await acsRes.json();
       const items = Array.isArray(raw) ? raw : [raw];
+      // Scope to the CURRENT epoch. The document bytes (and therefore their sha256) never
+      // change across epochs, so a template-only filter matched an anchor from a PRIOR demo
+      // run and reported "Hash matches on-chain anchor" — with a prior-epoch contract id —
+      // while the seat's own (correctly epoch-scoped) card read "Not yet anchored".
+      // All three manifest templates (ValuationReport, FairnessOpinion, PurchaseAgreement)
+      // carry a `dealId` keyed on M{n}, so one uniform predicate covers them.
+      const epochDealId = dealKeys(demoEpoch).dealId;
       contracts = items
         .map((e: any) => e?.contractEntry?.JsActiveContract?.createdEvent ?? {})
         .filter((ce: any) => ce.contractId && typeof ce.templateId === 'string' && ce.templateId.endsWith(entry.templateSuffix))
+        .filter((ce: any) => ce.createArgument?.dealId === epochDealId)
         .map((ce: any) => ({ contractId: ce.contractId, contentHash: ce.createArgument?.contentHash }));
     } catch (e: any) {
       return c.json({ docSha256, onChainHash: null, matches: false, note: `ledger read failed: ${e?.message ?? e}` });

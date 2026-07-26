@@ -27,7 +27,10 @@ export default function Buyer({ embedded }: { embedded?: BuyerSection[] } = {}) 
   const [units, setUnits] = useState<number>(0);
   const [holding, setHolding] = useState<ActiveContract | null>(null);
   const [pct, setPct] = useState<string>(DEMO.clearingPct);
-  const [capacity, setCapacity] = useState('6000000.0');
+  // Default the capacity to the unit leg this bid actually has to fund. It was $6M against a
+  // $288M leg, so a driver who just clicks Submit files a bid two orders of magnitude short —
+  // nothing rejects it, and the close then looks under-funded on camera.
+  const [capacity, setCapacity] = useState(DEMO.buyerUnits);
 
   const refresh = async (alive: () => boolean = () => true) => {
     const [d, b, p, dg, h] = await Promise.all([
@@ -50,6 +53,9 @@ export default function Buyer({ embedded }: { embedded?: BuyerSection[] } = {}) 
     setHolding(pick(mine));
   };
   useRefresh(refresh, [L.me]);
+
+  /** Settled from this seat's own projection — spelled the same way in RollingLP. */
+  const closed = deal?.args.stage === 'Closed';
 
   // The bid and its marker go in ONE transaction: you cannot file a bid without announcing
   // THAT you bid. The SealedBid carries the amount and has no observers — not even the GP.
@@ -210,11 +216,12 @@ export default function Buyer({ embedded }: { embedded?: BuyerSection[] } = {}) 
       </Card>
       )}
 
+      {/* Gated on THIS epoch's close — the unit instrument id never rotates across resets. */}
       {show('holding') &&
-        (units > 0 && holding ? (
+        (closed && units > 0 && holding ? (
           <HoldingReceipt
             amount={units}
-            clearingPct={Number(deal?.args.clearingPrice ?? DEMO.clearingPct)}
+            clearingPct={Number(deal?.args.clearingPrice ?? 0)}
             metaHash={(holding.args.meta_ as Record<string, string> | undefined)?.['continuum/valuation-sha256'] ?? ''}
           />
         ) : (

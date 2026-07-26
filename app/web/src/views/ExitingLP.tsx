@@ -37,7 +37,7 @@ export default function ExitingLP({ embedded }: { embedded?: LpSection[] } = {})
   const [usdc, setUsdc] = useState<number>(0);
 
   const refresh = async (alive: () => boolean = () => true) => {
-    const [d, el, p, dg, of, it, dp, h] = await Promise.all([
+    const [d, el, p, dg, of, it, dp, h, ap] = await Promise.all([
       L.myAcs(R.deal),
       L.myAcs(R.election),
       L.myAcs(R.execDelegProp),
@@ -46,15 +46,22 @@ export default function ExitingLP({ embedded }: { embedded?: LpSection[] } = {})
       L.myAcs(R.interest),
       L.myAcs(R.dealPart),
       L.myAcs(R.holding),
+      // The GP's Accept ARCHIVES the DealParticipation into an AcceptedParticipation
+      // (Participation.daml:40-45). Reading only dealPart made the button re-arm after the GP
+      // accepted, so a second click duplicated the proposal mid-ceremony.
+      L.myAcs(R.accPart),
     ]);
     if (!alive()) return;
-    setDeal(pick(d));
-    setElection(pick(el, (c) => c.args.lp === L.me));
+    // Epoch-scope the deal (no dealId field — key on `cv`) and the election. Party-only
+    // scoping surfaced a PRIOR epoch's election, which rendered "Election filed — Sell $300.0M"
+    // and hid the Elect button entirely, so this seat could not act on a fresh deal.
+    setDeal(pick(d, (c) => c.args.cv === DEMO.cv));
+    setElection(pick(el, (c) => c.args.lp === L.me && c.args.dealId === DEAL_ID));
     setProp(pick(p, (c) => c.args.party === L.me));
     setDeleg(pick(dg, (c) => c.args.party === L.me));
     setOffer(pick(of, (c) => c.args.lp === L.me));
     setInterest(pick(it, (c) => c.args.lp === L.me));
-    setParticipation(pick(dp, (c) => c.args.lp === L.me));
+    setParticipation(pick(dp, (c) => c.args.lp === L.me) ?? pick(ap, (c) => c.args.lp === L.me));
     setUsdc(
       h
         .filter((c) => c.args.owner === L.me && c.args.instId === DEMO.usdc)
@@ -67,7 +74,11 @@ export default function ExitingLP({ embedded }: { embedded?: LpSection[] } = {})
   // constant. Sealed until the GP sets the clearing price.
   const clearingPct = deal?.args.clearingPrice != null ? Number(deal.args.clearingPrice) : null;
   const refNav = deal?.args.refNav != null ? Number(deal.args.refNav) : null;
-  /** Settled from this seat's OWN projection: the deal is Closed, or the cash has landed. */
+  /**
+   * Settled from this seat's OWN projection: the deal is Closed, or the cash has landed. The
+   * balance disjunct is safe HERE because the cash instrument id rotates per epoch (`USDC-{n}`),
+   * unlike the rolling LP's unit id — which is why RollingLP deliberately has no such disjunct.
+   */
   const closed = deal?.args.stage === 'Closed' || usdc > 0;
 
   // The election and its marker go in ONE transaction. The LPElection carries the roll/sell

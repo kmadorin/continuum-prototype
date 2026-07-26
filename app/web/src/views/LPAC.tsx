@@ -81,25 +81,31 @@ export default function LPAC({ embedded }: { embedded?: LpacSection[] } = {}) {
   const [consent, setConsent] = useState<ActiveContract | null>(null);
   const [valuation, setValuation] = useState<ActiveContract | null>(null);
   const [opinion, setOpinion] = useState<ActiveContract | null>(null);
-  const [receipts, setReceipts] = useState<ActiveContract[]>([]);
   const [disclosures, setDisclosures] = useState<ActiveContract[]>([]);
 
   const refresh = async (alive: () => boolean = () => true) => {
-    const [d, c, v, o, r, f] = await Promise.all([
+    // No SettlementReceipt read: it is `signatory gp, observer room` (Deal.daml:122-131) and the
+    // LPAC is neither, so it can never enter this seat's projection. FairnessDisclosure
+    // (observer lpac) is this seat's post-close artifact.
+    const [d, c, v, o, f] = await Promise.all([
       L.myAcs(R.deal),
       L.myAcs(R.consent),
       L.myAcs(R.valuation),
       L.myAcs(R.opinion),
-      L.myAcs(R.receipt),
       L.myAcs(R.disclosure),
     ]);
     if (!alive()) return;
-    setDeal(pick(d));
+    // Scope EVERY read to the current epoch. The devnet is append-only and a demo reset only
+    // rotates the join keys, so an unscoped read surfaces prior runs: an unscoped deal picked
+    // the last epoch's `Closed` one, which flipped this seat into read-only "Oversight mode"
+    // (hiding the fairness + waiver buttons) and opened the post-close window on a fresh deal.
+    // Per-template keys differ — ContinuationDeal has no dealId (scope by `cv`), while
+    // FairnessDisclosure carries `dealId = cv` (Deal.daml:98).
+    setDeal(pick(d, (x) => x.args.cv === DEMO.cv));
     setConsent(pick(c, (x) => x.args.dealId === DEAL_ID));
     setValuation(pick(v, (x) => x.args.dealId === DEAL_ID));
     setOpinion(pick(o, (x) => x.args.dealId === DEAL_ID));
-    setReceipts(r);
-    setDisclosures(f);
+    setDisclosures(f.filter((x) => x.args.dealId === DEMO.cv));
   };
   useRefresh(refresh, [L.me]);
 
@@ -151,7 +157,8 @@ export default function LPAC({ embedded }: { embedded?: LpacSection[] } = {}) {
     });
 
   const stage = (deal?.args.stage as string) ?? null;
-  const closed = receipts.length > 0 || stage === 'Closed';
+  // The FairnessDisclosure is this seat's own post-close projection, epoch-scoped above.
+  const closed = stage === 'Closed' || disclosures.length > 0;
   // RecordConsent (four-eyes release in the Approval queue) advances Setup → Consented.
   // Once past Setup the LPAC's oversight is complete and time-stamped on-ledger.
   const consentRecorded = !!stage && stage !== 'Setup';
@@ -259,14 +266,6 @@ export default function LPAC({ embedded }: { embedded?: LpacSection[] } = {}) {
             ) : (
               <p className="hint">Close settled — no FairnessDisclosure in your projection yet.</p>
             )}
-            {receipts.map((r) => (
-              <dl className="kv" key={r.contractId}>
-                <dt>Settlement receipt — units</dt>
-                <dd className="mono">{Number(r.args.totalUnits).toLocaleString()}</dd>
-                <dt>Clearing %</dt>
-                <dd>{fmtPct(r.args.clearingPct)}</dd>
-              </dl>
-            ))}
           </div>
         ) : (
           <p className="hint" style={{ marginTop: 0 }}>

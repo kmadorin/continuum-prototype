@@ -185,17 +185,29 @@ export type SubmitResult = { updateId?: string; contract?: ActiveContract };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Poll the party's ACS until a contract of `templateSuffix` appears; newest wins. */
+/**
+ * Poll the party's ACS until a contract of `templateSuffix` appears; newest wins.
+ *
+ * `match` narrows to the contract the caller just created. WITHOUT it this returns the newest
+ * contract of that template in the whole ACS — which on this append-only devnet can be a PRIOR
+ * epoch's contract, since a reset never archives. That is not hypothetical for the templates
+ * whose ids do not rotate: the GP is the registry `admin`, so its ACS holds every
+ * `MERIDIAN-CV-I` holding ever minted (including other parties'), and the mint→allocate step
+ * feeds this contract id straight into `inputHoldingCids`. Pass a `match` whenever the
+ * template is not unique per epoch.
+ */
 async function pollForContract(
   party: string,
   templateSuffix: string,
+  match?: (c: ActiveContract) => boolean,
   tries = 8,
   delayMs = 700,
 ): Promise<ActiveContract | undefined> {
   for (let i = 0; i < tries; i++) {
     await sleep(delayMs);
     const acs = await reads.activeContracts(party, { templateId: templateSuffix });
-    if (acs.length) return acs[acs.length - 1];
+    const hits = match ? acs.filter(match) : acs;
+    if (hits.length) return hits[hits.length - 1];
   }
   return undefined;
 }
@@ -223,7 +235,11 @@ export function useLedger() {
        * Submit commands — the CUSTODY BACKEND signs with the session party's key.
        * Pass `awaitTemplate` to poll for and return the created contract.
        */
-      submit: async (commands: JsCommand[], awaitTemplate?: string): Promise<SubmitResult> => {
+      submit: async (
+        commands: JsCommand[],
+        awaitTemplate?: string,
+        awaitMatch?: (c: ActiveContract) => boolean,
+      ): Promise<SubmitResult> => {
         const tid = toast.show(`signing via ${custodianName ?? 'custodian'}…`, 'pending');
         try {
           const r = await authFetch('/action', {
@@ -246,7 +262,7 @@ export function useLedger() {
           toast.update(tid, `committed · updateId ${shortId(updateId)}`, 'success', updateId);
           const result: SubmitResult = { updateId };
           if (awaitTemplate) {
-            const contract = await pollForContract(me, awaitTemplate);
+            const contract = await pollForContract(me, awaitTemplate, awaitMatch);
             if (contract) result.contract = contract;
           }
           return result;

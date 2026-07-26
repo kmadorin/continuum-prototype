@@ -32,6 +32,27 @@ import { ErrNote, pick, useAction, useRefresh } from './parts';
 // Absent → the full standalone workspace (used by the persona smoke tests).
 export type AdvisorSection = 'clearing' | 'elections' | 'ceremony' | 'settlement' | 'close';
 
+/** Elections card copy per lifecycle phase — see `electionPhase` below. */
+const ELECTIONS = {
+  settled: {
+    label: 'Elections closed — deal settled',
+    hint: <>The deal is settled — the election window is closed and the receipt is anchored on-ledger.</>,
+  },
+  open: {
+    label: 'Elections open',
+    hint: <>Elections are open — LPs file privately; you see only that they filed, never the amounts.</>,
+  },
+  ready: {
+    label: 'Open elections',
+    hint: (
+      <>
+        Needs the clearing price set and the deal at <span className="mono">Consented</span> — the LPAC records
+        consent from its Approval queue.
+      </>
+    ),
+  },
+} as const;
+
 export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = {}) {
   const bare = !!embedded;
   const show = (s: AdvisorSection) => !embedded || embedded.includes(s);
@@ -61,7 +82,7 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
   // the stepper reflects real on-ledger state, not local flags.
   const refresh = async (alive: () => boolean = () => true) => {
     const forDeal = (c: ActiveContract) => c.args.dealId === DEAL_ID;
-    const [d, factory, cert, psa, basis, allocs, valuation, opinion, consent, interestOffer, receiptC] =
+    const [d, factory, cert, psa, basis, allocs, valuation, opinion, consent, interestOffer, receiptC, delegProps, delegs, accParts] =
       await Promise.all([
         L.myAcs(R.deal),
         L.myAcs(R.factory),
@@ -74,10 +95,19 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
         L.myAcs(R.consent),
         L.myAcs(R.interestOffer),
         L.myAcs(R.receipt),
+        // These three were never read, so five ceremony rows were hardcoded done={false}: the
+        // GP could not tell a signed step from an unsigned one and re-clicking duplicated the
+        // contract. A proposal counts as done once EITHER the proposal or the accepted
+        // delegation exists (EDP_Accept consumes the proposal).
+        L.myAcs(R.execDelegProp),
+        L.myAcs(R.execDeleg),
+        L.myAcs(R.accPart),
       ]);
     if (!alive()) return;
     setDeal(pick(d, (c) => c.args.cv === DEMO.cv));
     const legId = (c: ActiveContract) => (c.args.spec as { transferLegId?: string })?.transferLegId;
+    const proposedOrAccepted = (party: string) =>
+      !!pick(delegProps, (c) => c.args.party === party) || !!pick(delegs, (c) => c.args.party === party);
     const valC = pick(valuation, forDeal);
     const opC = pick(opinion, forDeal);
     const certC = pick(cert, forDeal);
@@ -98,6 +128,14 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
       consent: !!consC && (consC.args.granted as boolean) !== false,
       interestExiting: !!pick(interestOffer, (c) => c.args.lp === counter.lpExiting),
       interestRolling: !!pick(interestOffer, (c) => c.args.lp === counter.lpRolling),
+      // ExecDelegation{Proposal} and AcceptedParticipation carry no dealId (Registry.daml:138-158,
+      // Participation.daml:40-45), so party is the only key available — they are standing
+      // authority, not per-deal. Good enough to stop the double-sign; see the epoch notes.
+      delegBuyer: proposedOrAccepted(counter.buyer),
+      delegExiting: proposedOrAccepted(counter.lpExiting),
+      delegRolling: proposedOrAccepted(counter.lpRolling),
+      accPartExiting: !!pick(accParts, (c) => c.args.lp === counter.lpExiting),
+      accPartRolling: !!pick(accParts, (c) => c.args.lp === counter.lpRolling),
     });
     // SettlementReceipt keys on the cv name (Deal.daml creates it with dealId = cv),
     // not the short DEAL_ID — and NO unscoped fallback, or a prior-epoch receipt leaks
@@ -114,6 +152,12 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
   useRefresh(refresh, [L.me]);
 
   const stage = (deal?.args.stage as string) ?? null;
+  /** A settled deal is terminal — Daml rejects these choices, so the UI must not offer them. */
+  const settled = stage === 'Closed' || !!receipt;
+  // One phase drives the elections button label, its hint, and whether it is live — the three
+  // used to branch separately on the same state, so the hint kept demanding a consent and a
+  // price the deal already had (including after the close, with the button still enabled).
+  const electionPhase = settled ? 'settled' : stage === 'Electing' ? 'open' : 'ready';
 
   // ── deal lifecycle ──────────────────────────────────────────────────────────
   const openRoom = () =>
@@ -229,7 +273,15 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
   const allocateLeg = async (receiver: string, instId: string, amount: string, legId: string) => {
     const factoryCid = pick(await L.myAcs(R.factory), (c) => c.args.admin === L.me)?.contractId;
     if (!factoryCid) throw new Error('Create the registry allocation factory first.');
-    const mint = await L.submit(create(T.holding, { admin: L.me, owner: L.me, instId, amount, locked: false, meta_: {} }), R.holding);
+    // Match the holding we just minted, not merely the newest one of this template: the GP is
+    // the registry `admin`, so its ACS holds every MERIDIAN-CV-I holding ever minted — including
+    // other parties' and prior epochs' (the unit id never rotates). An unmatched poll could hand
+    // a stale cid to `inputHoldingCids` below.
+    const mint = await L.submit(
+      create(T.holding, { admin: L.me, owner: L.me, instId, amount, locked: false, meta_: {} }),
+      R.holding,
+      (c) => c.args.owner === L.me && c.args.instId === instId && Number(c.args.amount) === Number(amount),
+    );
     const holdingCid = mint.contract?.contractId;
     if (!holdingCid) throw new Error('Minted holding did not appear in the GP ACS.');
     const NOW = new Date().toISOString();
@@ -405,16 +457,15 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
   // that no longer reads as done was CONSUMED by the Close (allocations executed,
   // basis validated, authority spent) — offering to re-sign it would describe a deal
   // that has already settled.
-  const dealClosed = !!receipt || stage === 'Closed';
   const StepRow = ({ id, label, done, onClick, disabled }: { id: string; label: string; done: boolean; onClick: () => void; disabled?: boolean }) => (
-    <div className={`task${done || dealClosed ? ' muted' : ''}`}>
-      <span className={`tk-dot${done || dealClosed ? ' done' : disabled ? ' blocked' : ''}`} aria-hidden="true" />
+    <div className={`task${done || settled ? ' muted' : ''}`}>
+      <span className={`tk-dot${done || settled ? ' done' : disabled ? ' blocked' : ''}`} aria-hidden="true" />
       <div className="tk-main">
         <span className="tk-title">{label}</span>
         <span className="tk-where">
           {done
             ? 'Signed — on-ledger'
-            : dealClosed
+            : settled
               ? 'Spent inside the atomic Close'
               : disabled
                 ? 'Blocked — prerequisites missing'
@@ -423,7 +474,7 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
       </div>
       {done ? (
         <span className="chip ok">Signed</span>
-      ) : dealClosed ? (
+      ) : settled ? (
         <span className="chip ok">Consumed by the close</span>
       ) : (
         <button className="btn sm" type="button" disabled={!!busy || disabled} onClick={onClick}>
@@ -484,8 +535,8 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
               />
             </div>
             <div className="actions">
-              <button className="btn primary" type="button" disabled={!!busy || !deal} onClick={setClearing}>
-                {busy === 'price' ? 'Signing…' : 'Set price & disclose to room'}
+              <button className="btn primary" type="button" disabled={!!busy || !deal || settled} onClick={setClearing}>
+                {busy === 'price' ? 'Signing…' : settled ? 'Price final — deal settled' : 'Set price & disclose to room'}
               </button>
             </div>
           </div>
@@ -496,13 +547,16 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
         <Card title="Open elections">
           <div className="stack g3">
             <div className="actions">
-              <button className="btn primary" type="button" disabled={!!busy || !deal || !deal.args.clearingPrice} onClick={openElections}>
-                {busy === 'elect' ? 'Signing…' : 'Open elections'}
+              <button
+                className="btn primary"
+                type="button"
+                disabled={!!busy || !deal || !deal.args.clearingPrice || electionPhase !== 'ready'}
+                onClick={openElections}
+              >
+                {busy === 'elect' ? 'Signing…' : ELECTIONS[electionPhase].label}
               </button>
             </div>
-            <p className="hint">
-              Needs the clearing price set and the deal at <span className="mono">Consented</span> — the LPAC records consent from its Approval queue.
-            </p>
+            <p className="hint">{ELECTIONS[electionPhase].hint}</p>
           </div>
         </Card>
       )}
@@ -524,25 +578,26 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
       {show('settlement') && (
       <Card title="Settlement — GP-signable backstage">
         <p className="hint" style={{ marginTop: 0 }}>
-          Each step is a real command signed by the GP custodian, ported from the proven close-wallets flow. The
-          counterparty accepts (buyer/LP delegations, LP interest + participation) are signed in those tabs; run
-          Close once they're in — the coordinated live close is Task 9.
+          Each step is a real command signed by the GP custodian. The counterparty accepts (buyer/LP delegations,
+          LP interest + participation) are signed in those seats; run Close once they are in.
         </p>
         <div className="taskq" style={{ marginTop: 14 }}>
           <StepRow id="factory" label="Create registry allocation factory" done={!!have.factory} onClick={createFactory} />
           <StepRow id="cert" label="Sign auction certificate" done={!!have.cert} onClick={createCert} />
           <StepRow id="psa" label="Sign purchase agreement" done={!!have.psa} onClick={createPsa} />
-          <StepRow id="allocUnit" label={`Mint + allocate unit leg → buyer (${fmtM(DEMO.buyerUnits)})`} done={!!have.allocUnit} onClick={allocUnit} disabled={!have.factory} />
-          <StepRow id="allocRoll" label={`Mint + allocate rolled-unit leg → rolling LP (${fmtM(DEMO.rollerUnits)})`} done={!!have.allocRoll} onClick={allocRoll} disabled={!have.factory} />
-          <StepRow id="allocCash" label={`Mint + allocate cash leg → exiting LP (${fmtM(DEMO.cashAmt)})`} done={!!have.allocCash} onClick={allocCash} disabled={!have.factory} />
+          {/* No leg amounts on screen — this seat's own KPI tile says amounts are sealed. The
+              commands still carry the figures (the demo's Close is pre-parameterised). */}
+          <StepRow id="allocUnit" label="Mint + allocate unit leg → buyer" done={!!have.allocUnit} onClick={allocUnit} disabled={!have.factory} />
+          <StepRow id="allocRoll" label="Mint + allocate rolled-unit leg → rolling LP" done={!!have.allocRoll} onClick={allocRoll} disabled={!have.factory} />
+          <StepRow id="allocCash" label="Mint + allocate cash leg → exiting LP" done={!!have.allocCash} onClick={allocCash} disabled={!have.factory} />
           <StepRow id="basis" label="Assemble issuance basis" done={!!have.basis} onClick={createBasis} disabled={!have.cert || !have.psa || !have.valuation || !have.opinion || !have.consent} />
-          <StepRow id="deleg-buyer" label="Propose exec delegation → buyer" done={false} onClick={() => proposeDelegation(counter.buyer, 'buyer')} />
-          <StepRow id="deleg-exiting LP" label="Propose exec delegation → exiting LP" done={false} onClick={() => proposeDelegation(counter.lpExiting, 'exiting LP')} />
-          <StepRow id="deleg-rolling LP" label="Propose exec delegation → rolling LP" done={false} onClick={() => proposeDelegation(counter.lpRolling, 'rolling LP')} />
-          <StepRow id="interest-exiting LP" label={`Offer old-fund interest → exiting LP (${fmtM(DEMO.exitingNav)})`} done={!!have.interestExiting} onClick={() => offerInterest(counter.lpExiting, DEMO.exitingNav, 'exiting LP')} />
-          <StepRow id="interest-rolling LP" label={`Offer old-fund interest → rolling LP (${fmtM(DEMO.rollingNav)})`} done={!!have.interestRolling} onClick={() => offerInterest(counter.lpRolling, DEMO.rollingNav, 'rolling LP')} />
-          <StepRow id="accpart-exiting LP" label="Accept exiting-LP participation" done={false} onClick={() => acceptParticipation(counter.lpExiting, 'exiting LP')} />
-          <StepRow id="accpart-rolling LP" label="Accept rolling-LP participation" done={false} onClick={() => acceptParticipation(counter.lpRolling, 'rolling LP')} />
+          <StepRow id="deleg-buyer" label="Propose exec delegation → buyer" done={!!have.delegBuyer} onClick={() => proposeDelegation(counter.buyer, 'buyer')} />
+          <StepRow id="deleg-exiting LP" label="Propose exec delegation → exiting LP" done={!!have.delegExiting} onClick={() => proposeDelegation(counter.lpExiting, 'exiting LP')} />
+          <StepRow id="deleg-rolling LP" label="Propose exec delegation → rolling LP" done={!!have.delegRolling} onClick={() => proposeDelegation(counter.lpRolling, 'rolling LP')} />
+          <StepRow id="interest-exiting LP" label="Offer old-fund interest → exiting LP" done={!!have.interestExiting} onClick={() => offerInterest(counter.lpExiting, DEMO.exitingNav, 'exiting LP')} />
+          <StepRow id="interest-rolling LP" label="Offer old-fund interest → rolling LP" done={!!have.interestRolling} onClick={() => offerInterest(counter.lpRolling, DEMO.rollingNav, 'rolling LP')} />
+          <StepRow id="accpart-exiting LP" label="Accept exiting-LP participation" done={!!have.accPartExiting} onClick={() => acceptParticipation(counter.lpExiting, 'exiting LP')} />
+          <StepRow id="accpart-rolling LP" label="Accept rolling-LP participation" done={!!have.accPartRolling} onClick={() => acceptParticipation(counter.lpRolling, 'rolling LP')} />
         </div>
       </Card>
       )}

@@ -41,7 +41,7 @@ export default function RollingLP({ embedded }: { embedded?: LpSection[] } = {})
   const [holding, setHolding] = useState<ActiveContract | null>(null);
 
   const refresh = async (alive: () => boolean = () => true) => {
-    const [d, el, p, dg, of, it, dp, h] = await Promise.all([
+    const [d, el, p, dg, of, it, dp, h, ap] = await Promise.all([
       L.myAcs(R.deal),
       L.myAcs(R.election),
       L.myAcs(R.execDelegProp),
@@ -50,15 +50,17 @@ export default function RollingLP({ embedded }: { embedded?: LpSection[] } = {})
       L.myAcs(R.interest),
       L.myAcs(R.dealPart),
       L.myAcs(R.holding),
+      L.myAcs(R.accPart), // see ExitingLP: the GP's Accept archives DealParticipation
     ]);
     if (!alive()) return;
-    setDeal(pick(d));
-    setElection(pick(el, (c) => c.args.lp === L.me));
+    // Epoch-scope the deal (no dealId field — key on `cv`) and the election; see ExitingLP.
+    setDeal(pick(d, (c) => c.args.cv === DEMO.cv));
+    setElection(pick(el, (c) => c.args.lp === L.me && c.args.dealId === DEAL_ID));
     setProp(pick(p, (c) => c.args.party === L.me));
     setDeleg(pick(dg, (c) => c.args.party === L.me));
     setOffer(pick(of, (c) => c.args.lp === L.me));
     setInterest(pick(it, (c) => c.args.lp === L.me));
-    setParticipation(pick(dp, (c) => c.args.lp === L.me));
+    setParticipation(pick(dp, (c) => c.args.lp === L.me) ?? pick(ap, (c) => c.args.lp === L.me));
     const mine = h.filter((c) => c.args.owner === L.me && c.args.instId === DEMO.unit);
     setUnits(mine.reduce((s, c) => s + Number(c.args.amount), 0));
     setHolding(pick(mine));
@@ -70,8 +72,13 @@ export default function RollingLP({ embedded }: { embedded?: LpSection[] } = {})
   // sets them.
   const clearingPct = deal?.args.clearingPrice != null ? Number(deal.args.clearingPrice) : null;
   const refNav = deal?.args.refNav != null ? Number(deal.args.refNav) : null;
-  /** Settled from this seat's OWN projection: the deal is Closed, or the units have landed. */
-  const closed = deal?.args.stage === 'Closed' || units > 0;
+  /**
+   * Settled from this seat's OWN projection: THIS epoch's deal is Closed. A unit balance is
+   * NOT evidence of this close — the unit instrument id deliberately never rotates (Daml's
+   * Close asserts a hardcoded `unitId`), so `units > 0` was true from a PRIOR run's units and
+   * rendered "Pre-authorization consumed by the close", hiding every pre-auth control.
+   */
+  const closed = deal?.args.stage === 'Closed';
 
   // Election + contentless marker in ONE transaction — see ExitingLP: the GP learns THAT you
   // filed (ElectionFiled), never the roll/sell split (LPElection, which has no observers).
@@ -259,11 +266,12 @@ export default function RollingLP({ embedded }: { embedded?: LpSection[] } = {})
           </Card>
         ))}
 
+      {/* Gated on THIS epoch's close, not on a unit balance that survives every reset. */}
       {show('holding') &&
-        (units > 0 && holding ? (
+        (closed && units > 0 && holding ? (
           <HoldingReceipt
             amount={units}
-            clearingPct={Number(deal?.args.clearingPrice ?? DEMO.clearingPct)}
+            clearingPct={Number(deal?.args.clearingPrice ?? 0)}
             metaHash={(holding.args.meta_ as Record<string, string> | undefined)?.['continuum/valuation-sha256'] ?? ''}
             title="My rolled holding"
           />
