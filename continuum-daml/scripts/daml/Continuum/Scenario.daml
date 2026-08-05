@@ -4,12 +4,13 @@ import Daml.Script
 import DA.List (head, init)
 import DA.Foldable (forA_)
 import DA.Date (date, Month(Jun))
+import DA.Time (addRelTime, seconds)
 import DA.TextMap qualified as TextMap
 import Continuum.Registry
 import Continuum.Deal
 import Continuum.Issuance
 import Continuum.Valuation
-import Continuum.Auction (AuctionCertificate(..))
+import Continuum.Auction
 import Continuum.Consent (LPACConsent(..))
 import Continuum.Participation
 import Continuum.Election (LPElection(..))
@@ -62,6 +63,53 @@ data ClosedWorld = ClosedWorld with
   oldInterestsRemaining   : Int
   unitsCarryValuationHash : Bool
 
+-- | Runs a REAL sealed-bid auction end to end and returns the resulting certificate.
+-- Every test that needs a certificate goes through here, because a certificate can
+-- no longer be conjured with a bare create: it is signatory gp+lpac and only
+-- SealedBook.SelectLead can produce one.
+--
+-- `bids` is (bidder, pctOfNav, capacity). `lead` names which bidder the GP nominates,
+-- so tests can exercise both the highest-wins and the justified-non-highest paths.
+runAuction
+  :  Party -> Party -> Text
+  -> [(Party, Decimal, Decimal)] -> Party -> Optional Text
+  -> Script (ContractId AuctionCertificate)
+runAuction gp lpac dealId bids lead justification = do
+  now <- getTime
+  let deadline  = addRelTime now (seconds 60)
+      revealBy  = addRelTime now (seconds 600)
+      finalists = [ b | (b, _, _) <- bids ]
+      saltFor p = partyToText p <> "/salt"
+  sol <- submit gp do
+    createCmd Solicitation with
+      gp; lpac; dealId; bidDeadline = deadline; revealDeadline = revealBy
+      finalists; minBids = length bids
+  -- each finalist seals its bid and files a commitment, blind to the others
+  filed <- forA bids \(b, pct, cap) -> do
+    sb <- submit b do
+      createCmd SealedBid with
+        gp; buyer = b; dealId; pctOfNav = pct; capacity = cap; salt = saltFor b
+    mk <- submit b do
+      exerciseCmd sol FileBid with
+        buyer = b; commitHash = commitOf dealId b pct cap (saltFor b)
+    pure (b, sb, mk)
+  passTime (seconds 120)                       -- the bid window closes
+  prop <- submit gp do
+    exerciseCmd sol CloseBidding with markerCids = [ m | (_, _, m) <- filed ]
+  _book <- submit lpac do exerciseCmd prop AttestSeal
+  -- each finalist unseals against its own invite
+  revealed <- forA filed \(b, sb, _) -> do
+    invs <- query @RevealInvite b
+    let (invCid, _) = head [ i | i@(_, iv) <- invs, iv.buyer == b, iv.dealId == dealId ]
+    r <- submit b do exerciseCmd sb Reveal with inviteCid = invCid
+    pure (b, r)
+  books <- query @SealedBook gp
+  let (bookCid, _) = head [ x | x@(_, bk) <- books, bk.dealId == dealId ]
+      leadCid = head [ r | (b, r) <- revealed, b == lead ]
+  submit gp do
+    exerciseCmd bookCid SelectLead with
+      revealedCids = map snd revealed; leadCid; justification
+
 -- co-signed authority contracts (script has all authorities via submitMulti)
 mkExecDeleg : Party -> Party -> Script (ContractId ExecDelegation)
 mkExecDeleg gp p = submitMulti [gp, p] [] do createCmd ExecDelegation with admin = gp; party = p
@@ -100,9 +148,15 @@ setupPreClose = do
     createCmd FairnessOpinion with
       provider = fair; gp; lpac = lpac; dealId = "M1"; fairLow = 0.92; fairHigh = 1.0
       opinionDate = date 2026 Jun 30; contentHash = hashOf "f"
-  ac <- submit gp do
-    createCmd AuctionCertificate with
-      gp; lpac = lpac; dealId = "M1"; clearingPct = 0.96; leadBuyer = head buyers; bidTabulationHash = hashOf "b"
+  -- a real competitive book: B1 wins on price at 0.96, which is what makes every
+  -- downstream number (psaPrice, units, cash) a derived figure rather than a typed one
+  ac <- case buyers of
+    [b1, b2, b3, b4] ->
+      runAuction gp lpac "M1"
+        [ (b1, 0.96, 6000000.0), (b2, 0.94, 6000000.0)
+        , (b3, 0.93, 6000000.0), (b4, 0.92, 6000000.0) ]
+        b1 None
+    _ -> abort "setupPreClose expects exactly four buyers"
   lc <- submit lpac do
     createCmd LPACConsent with gp; lpac = lpac; dealId = "M1"; recusals = []; granted = True
   psa <- submit gp do

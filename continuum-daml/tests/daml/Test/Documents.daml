@@ -4,9 +4,23 @@ import Daml.Script
 import DA.Date (date, Month(Jan, Jun))
 import Continuum.Issuance
 import Continuum.Valuation
-import Continuum.Auction (AuctionCertificate(..))
+import Continuum.Auction (AuctionCertificate(..), tabulationHash)
 import Continuum.Consent (LPACConsent(..))
 import Continuum.Document (hashOf)
+
+-- A stand-in certificate for tests that exercise the ISSUANCE gate rather than the
+-- auction. It still needs gp+lpac authority (Test.Auction.certNotForgeable is what
+-- pins the fact that the GP alone cannot mint one) and a lead who is not the GP.
+mkCert : Party -> Party -> Party -> Decimal -> Script (ContractId AuctionCertificate)
+mkCert gp lpac lead pct = do
+  now <- getTime
+  submitMulti [gp, lpac] [] do
+    createCmd AuctionCertificate with
+      gp; lpac; dealId = "D"; clearingPct = pct; leadBuyer = lead
+      bidCount = 3; bidLow = 0.91; bidHigh = pct
+      leadWasHighest = True; justification = None
+      bidTabulationHash = tabulationHash "D" [(lead, pct, 20000000.0)]
+      selectedAt = now
 
 -- shared non-varying antecedents (fairness [0.92,1.0], cert 0.96, consent, PSA 49.92M)
 stdAntecedents : Party -> Party -> Party -> Date
@@ -15,9 +29,8 @@ stdAntecedents gp fair lpac asOf = do
   fo <- submit fair do
     createCmd FairnessOpinion with
       provider = fair; gp; lpac = lpac; dealId = "D"; fairLow = 0.92; fairHigh = 1.0; opinionDate = asOf; contentHash = hashOf "f"
-  ac <- submit gp do
-    createCmd AuctionCertificate with
-      gp; lpac = lpac; dealId = "D"; clearingPct = 0.96; leadBuyer = gp; bidTabulationHash = hashOf "b"
+  lead <- allocateParty "LeadBuyer"
+  ac <- mkCert gp lpac lead 0.96
   lc <- submit lpac do createCmd LPACConsent with gp; lpac = lpac; dealId = "D"; recusals = []; granted = True
   psa <- submit gp do
     createCmd PurchaseAgreement with
@@ -62,8 +75,8 @@ clearingOutsideFairnessFails = do
   fo <- submit fair do
     createCmd FairnessOpinion with
       provider = fair; gp; lpac = lpac; dealId = "D"; fairLow = 0.90; fairHigh = 0.95; opinionDate = asOf; contentHash = hashOf "f"
-  ac <- submit gp do
-    createCmd AuctionCertificate with gp; lpac = lpac; dealId = "D"; clearingPct = 0.96; leadBuyer = gp; bidTabulationHash = hashOf "b"
+  lead <- allocateParty "LeadBuyer2"
+  ac <- mkCert gp lpac lead 0.96
   lc <- submit lpac do createCmd LPACConsent with gp; lpac = lpac; dealId = "D"; recusals = []; granted = True
   psa <- submit gp do
     createCmd PurchaseAgreement with

@@ -2,9 +2,10 @@ module Test.Sequencing where
 
 import Daml.Script
 import DA.Date (date, Month(Jun))
+import DA.Time (addRelTime, seconds)
 import Continuum.Deal
 import Continuum.Issuance
-import Continuum.Scenario (setupPreClose, runClose, ClosePrep(..))
+import Continuum.Scenario (setupPreClose, runClose, runAuction, ClosePrep(..))
 
 -- Matrix group 1: LPAC-before-elections, price-before-elections, close-needs-basis,
 -- no double-close.
@@ -13,15 +14,28 @@ sequencingGates = do
   gp   <- allocateParty "GP"
   lpac <- allocateParty "LPAC"
   reg  <- allocateParty "Regulator"
+  b1   <- allocateParty "B1"
+  b2   <- allocateParty "B2"
   deal0 <- submit gp do createCmd (mkDeal gp lpac reg)   -- Setup, clearing = None
-  -- OpenElections before consent -> fails
+  -- OpenElections before anything -> fails
   submitMustFail gp do exerciseCmd deal0 OpenElections
-  -- consent recorded, but clearing not yet published -> still fails
-  d1 <- submit lpac do exerciseCmd deal0 RecordConsent
-  submitMustFail gp do exerciseCmd d1 OpenElections
-  -- clearing published -> OpenElections succeeds
-  d2 <- submit gp do exerciseCmd d1 SetClearing with p = 0.96
-  _  <- submit gp do exerciseCmd d2 OpenElections
+  -- consent cannot be recorded before a lead exists: there is nothing to consent to
+  submitMustFail lpac do exerciseCmd deal0 RecordConsent
+  -- the price can only reach the deal through a certificate, and a certificate can
+  -- only come from a real auction
+  now <- getTime
+  (deal1, _sol) <- submit gp do
+    exerciseCmd deal0 OpenBidding with
+      bidDeadline = addRelTime now (seconds 60); finalists = [b1, b2]; minBids = 2
+      revealDeadline = addRelTime now (seconds 600)
+  -- the deal's join key, not its display name (mkDeal: cv = "Meridian CV I", dealId = "M1")
+  cert <- runAuction gp lpac "M1" [(b1, 0.96, 20000000.0), (b2, 0.94, 10000000.0)] b1 None
+  -- elections still blocked: consent has not been recorded
+  d2 <- submit gp do exerciseCmd deal1 ApplyAuctionResult with certCid = cert
+  submitMustFail gp do exerciseCmd d2 OpenElections
+  d3 <- submit lpac do exerciseCmd d2 RecordConsent
+  _  <- submit gp do exerciseCmd d3 OpenElections
+  pure ()
 
   -- Close needs a VALID IssuanceBasis: a wrong-price basis is rejected
   prep <- setupPreClose

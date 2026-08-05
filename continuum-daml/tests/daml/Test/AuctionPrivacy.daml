@@ -2,6 +2,8 @@ module Test.AuctionPrivacy where
 
 import Daml.Script
 import DA.Assert ((===))
+import DA.Foldable (forA_)
+import DA.Time (addRelTime, seconds)
 import Continuum.Auction
 
 buyersBlindToEachOther : Script ()
@@ -9,9 +11,84 @@ buyersBlindToEachOther = do
   gp <- allocateParty "GP"
   b1 <- allocateParty "B1"
   b2 <- allocateParty "B2"
-  _ <- submit b1 do createCmd SealedBid with gp; buyer = b1; dealId = "D1"; pctOfNav = 0.96; capacity = 20000000.0
+  _ <- submit b1 do
+    createCmd SealedBid with
+      gp; buyer = b1; dealId = "D1"; pctOfNav = 0.96; capacity = 20000000.0
+      salt = "d1/b1"
   -- B2 cannot see B1's bid; GP cannot see its contents (no observers)
   b2View <- query @SealedBid b2
   b2View === []
   gpView <- query @SealedBid gp
   gpView === []
+
+-- Mid-window the GP is structurally blind: it can COUNT bids it cannot read, which
+-- is exactly the oversight/secrecy split the auction needs. The commitment on the
+-- marker is salted, so the small price grid cannot be brute-forced from it either.
+gpCountsButCannotRead : Script ()
+gpCountsButCannotRead = do
+  gp   <- allocateParty "GP"
+  lpac <- allocateParty "LPAC"
+  b1   <- allocateParty "B1"
+  b2   <- allocateParty "B2"
+  now  <- getTime
+  sol <- submit gp do
+    createCmd Solicitation with
+      gp; lpac; dealId = "D1"; bidDeadline = addRelTime now (seconds 60)
+      revealDeadline = addRelTime now (seconds 600)
+      finalists = [b1, b2]; minBids = 2
+  forA_ [(b1, 0.96, 20000000.0), (b2, 0.94, 10000000.0)] \(b, pct, cap) -> do
+    _ <- submit b do
+      createCmd SealedBid with
+        gp; buyer = b; dealId = "D1"; pctOfNav = pct; capacity = cap
+        salt = partyToText b
+    submit b do
+      exerciseCmd sol FileBid with
+        buyer = b; commitHash = commitOf "D1" b pct cap (partyToText b)
+  markers <- query @BidFiled gp
+  length markers === 2            -- the GP knows two bids are in
+  bidsSeen <- query @SealedBid gp
+  bidsSeen === []                 -- and cannot read either of them
+  lpacBids <- query @SealedBid lpac
+  lpacBids === []
+
+-- After the reveal the GP sees the tape and rival bidders still do not. The LPAC
+-- deliberately does NOT observe RevealedBid: it gets the count, spread and winner
+-- from the certificate instead (matrix 7.6 -- conflict package, not the bid tape).
+revealScopedToGp : Script ()
+revealScopedToGp = do
+  gp   <- allocateParty "GP"
+  lpac <- allocateParty "LPAC"
+  b1   <- allocateParty "B1"
+  b2   <- allocateParty "B2"
+  now  <- getTime
+  sol <- submit gp do
+    createCmd Solicitation with
+      gp; lpac; dealId = "D1"; bidDeadline = addRelTime now (seconds 60)
+      revealDeadline = addRelTime now (seconds 600)
+      finalists = [b1, b2]; minBids = 2
+  filed <- forA [(b1, 0.96, 20000000.0), (b2, 0.94, 10000000.0)] \(b, pct, cap) -> do
+    sb <- submit b do
+      createCmd SealedBid with
+        gp; buyer = b; dealId = "D1"; pctOfNav = pct; capacity = cap
+        salt = partyToText b
+    mk <- submit b do
+      exerciseCmd sol FileBid with
+        buyer = b; commitHash = commitOf "D1" b pct cap (partyToText b)
+    pure (b, sb, mk)
+  passTime (seconds 120)
+  prop <- submit gp do
+    exerciseCmd sol CloseBidding with markerCids = [ m | (_, _, m) <- filed ]
+  _ <- submit lpac do exerciseCmd prop AttestSeal
+  forA_ filed \(b, sb, _) -> do
+    invs <- query @RevealInvite b
+    case invs of
+      ((invCid, _) :: _) -> do
+        _ <- submit b do exerciseCmd sb Reveal with inviteCid = invCid
+        pure ()
+      [] -> abort "every sealed bidder must receive a reveal invite"
+  gpTape <- query @RevealedBid gp
+  length gpTape === 2             -- the GP tabulates the whole book
+  b2Tape <- query @RevealedBid b2
+  length b2Tape === 1             -- a rival sees only its own bid
+  lpacTape <- query @RevealedBid lpac
+  lpacTape === []                 -- the oversight body never gets the tape
