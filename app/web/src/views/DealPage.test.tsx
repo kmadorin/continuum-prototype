@@ -62,11 +62,13 @@ describe('deriveStages', () => {
   });
 
   it('electing with only one LP filed → Elections still active', () => {
+    // hasValuation: false — the seat cannot observe a ValuationReport directly, so this also
+    // exercises the closure (Valuation done via later evidence) at the 1-of-2 threshold, not
+    // just the >= EXPECTED_LPS guard.
     const s = stateOf(
-      deriveStages(deal({ cv: 'x', stage: 'Electing', clearingPrice: '0.96' }), false, true, 1),
+      deriveStages(deal({ cv: 'x', stage: 'Electing', clearingPrice: '0.96' }), false, false, 1),
     );
     expect(s.Elections).toBe('active');
-    // Also exercise the closure at this threshold, not just the >= EXPECTED_LPS guard.
     expect(s.Valuation).toBe('done');
   });
 
@@ -89,12 +91,23 @@ describe('deriveStages', () => {
     expect(s.Valuation).toBe('done');
   });
 
-  it('receipt present but stage not yet Closed (in-flight projection) → every stage done, no active stage', () => {
-    // Close is one atomic transaction; a read landing between the receipt being created and
-    // the deal's stage field flipping must never show an earlier stage (e.g. LPAC Consent)
-    // as active — `closed` is OR'd into done[0] directly, not just via the 1..5 closure.
-    const s = stateOf(deriveStages(deal({ cv: 'x', stage: 'Electing', clearingPrice: '0.96' }), true, true, 2));
+  it('receipt present but stage not yet Consented/Electing → LPAC Consent still done (defensive)', () => {
+    // Close asserts stage ∈ {Consented, Electing}, and every read in this poll shares one
+    // deduped ledger offset, so a live torn read (receipt present, `consented` false) is hard
+    // to reach in practice. This pins the defense anyway: `closed` is OR'd into done[0]
+    // directly, not only via the 1..5 closure, so a settled deal never renders LPAC Consent
+    // (or anything else) as active regardless of what `stage` happens to read.
+    const s = stateOf(deriveStages(deal({ cv: 'x', stage: 'LeadSelected' }), true, true, 2));
     expect(Object.values(s).every((v) => v === 'done')).toBe(true);
+  });
+
+  it('electionsFiled = 2 while stage is still Consented (Elections not open yet) → Elections still active', () => {
+    // Pins the `stage === 'Electing'` guard: markers are not ledger-gated on the deal stage,
+    // so a count alone (without the guard) would advance Elections past a still-open Auction.
+    const s = stateOf(
+      deriveStages(deal({ cv: 'x', stage: 'Consented', clearingPrice: '0.96' }), false, true, 2),
+    );
+    expect(s.Elections).toBe('active');
   });
 });
 
@@ -222,5 +235,53 @@ describe('DealPage oversight — counts what it cannot read', () => {
     const asked = vi.mocked(reads.activeContracts).mock.calls.map(([, opts]) => opts?.templateId ?? '');
     expect(asked).not.toContain('Auction:SealedBid');
     expect(asked).not.toContain('Election:LPElection');
+  });
+});
+
+// ElectionFiled has no on-ledger uniqueness constraint per LP: ExitingLP's electSell() creates
+// a fresh marker on every submit, guarded only by a client-side `busy` flag, so a retried submit
+// can double-file for ONE LP. The deal page must dedupe by the LP party before treating that as
+// "2 of 2 responded" — otherwise a single LP's retry would wrongly advance the stepper.
+describe('DealPage oversight — dedupes ElectionFiled by LP', () => {
+  const marker = (id: string, templateId: string, args: Record<string, unknown>): ActiveContract => ({
+    contractId: id,
+    templateId,
+    args,
+  });
+
+  beforeEach(() => {
+    installBackend({
+      me: { role: 'gp', party: ME_PARTY, custodianName: 'Fireblocks — GP treasury' },
+      registry: { parties: { gp: ME_PARTY }, custodians: { gp: 'Fireblocks — GP treasury' } },
+    });
+    vi.spyOn(reads, 'activeContracts').mockImplementation(async (_party, opts = {}) => {
+      const t = opts.templateId ?? '';
+      if (t.endsWith('Deal:ContinuationDeal'))
+        return [marker('d1', 't', { cv: 'Meridian CV I', stage: 'Electing', clearingPrice: '0.96', refNav: '500000000.0' })];
+      if (t.endsWith('Election:ElectionFiled'))
+        // Both markers are the SAME lp — a double-file, not two distinct LPs.
+        return [
+          marker('e1', 't', { lp: 'continuum-lpExiting-x::ns', gp: ME_PARTY, dealId: 'M1' }),
+          marker('e2', 't', { lp: 'continuum-lpExiting-x::ns', gp: ME_PARTY, dealId: 'M1' }),
+        ];
+      return [];
+    });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('two markers from the same LP count as 1 of 2, and Elections is not done', async () => {
+    render(
+      <SessionProvider>
+        <DealPage />
+      </SessionProvider>,
+    );
+    expect(await screen.findByText('1 of 2 responded')).toBeTruthy();
+    const stepper = within(screen.getAllByTestId('lifecycle-stepper')[0]);
+    const electionsLi = stepper.getByText('Elections').closest('li');
+    expect(electionsLi?.getAttribute('data-testid')).toBe('lc-step-active');
   });
 });
