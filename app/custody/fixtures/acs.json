@@ -10,11 +10,14 @@
       "regulator": "continuum-lpac-mock::12207264af1f23c82a6edd0f8ff3c3663f4b4fead990465bfa1920fa3fc77fe445ea",
       "room": [
         "continuum-buyer-mock::1220b982c704c853a6497721ad46bd15bbb68bb46123603e380b1ffe26ccd3d5abd8",
+        "continuum-buyerB-mock::12207dba68cc1122592eeeed453184f6fa2e2dc380cc52ded44770b1c1328a789836",
+        "continuum-buyerC-mock::1220e842f5230c193c236173160bec03da8f034bf4f4ead458f5e816104edfbbec7c",
         "continuum-lpExiting-mock::1220445ebb4499ef2f118cca6d83e36d02265ea27df8c217390dbfbc3ce76b4fd5dc",
         "continuum-lpRolling-mock::1220a26cb2764df1e38791efcf0e59f03d28c517073852876493230b1b65de151f3b"
       ],
       "fund": "Meridian Growth Fund III",
       "cv": "Meridian CV I",
+      "dealId": "M1",
       "asset": "Project Atlas",
       "refNav": "500000000.0",
       "electionDeadline": "2026-12-31T00:00:00Z",
@@ -26,6 +29,8 @@
     "stakeholders": [
       "continuum-gp-mock::1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e",
       "continuum-buyer-mock::1220b982c704c853a6497721ad46bd15bbb68bb46123603e380b1ffe26ccd3d5abd8",
+      "continuum-buyerB-mock::12207dba68cc1122592eeeed453184f6fa2e2dc380cc52ded44770b1c1328a789836",
+      "continuum-buyerC-mock::1220e842f5230c193c236173160bec03da8f034bf4f4ead458f5e816104edfbbec7c",
       "continuum-lpExiting-mock::1220445ebb4499ef2f118cca6d83e36d02265ea27df8c217390dbfbc3ce76b4fd5dc",
       "continuum-lpRolling-mock::1220a26cb2764df1e38791efcf0e59f03d28c517073852876493230b1b65de151f3b",
       "continuum-lpac-mock::12207264af1f23c82a6edd0f8ff3c3663f4b4fead990465bfa1920fa3fc77fe445ea"
@@ -39,14 +44,93 @@
       "buyer": "continuum-buyer-mock::1220b982c704c853a6497721ad46bd15bbb68bb46123603e380b1ffe26ccd3d5abd8",
       "dealId": "M1",
       "pctOfNav": "0.96",
-      "capacity": "600000000.0"
+      "capacity": "600000000.0",
+      "salt": "salt-buyer"
     },
     "stakeholders": [
       "continuum-buyer-mock::1220b982c704c853a6497721ad46bd15bbb68bb46123603e380b1ffe26ccd3d5abd8"
     ]
   },
   {
-    "contractId": "1220173e160eae32a6447e139bcb7f56c44cb45b7bdb9cca5c0e78c8753c24128794",
+    "contractId": "12208dac54f904ee778bad084b18e5e7048c8a6dc984a1cbadb175f5a688e1ca6208",
+    "templateId": "#continuum-contracts:Continuum.Auction:SealedBid",
+    "args": {
+      "gp": "continuum-gp-mock::1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e",
+      "buyer": "continuum-buyerB-mock::12207dba68cc1122592eeeed453184f6fa2e2dc380cc52ded44770b1c1328a789836",
+      "dealId": "M1",
+      "pctOfNav": "0.94",
+      "capacity": "500000000.0",
+      "salt": "salt-buyerB"
+    },
+    "stakeholders": [
+      "continuum-buyerB-mock::12207dba68cc1122592eeeed453184f6fa2e2dc380cc52ded44770b1c1328a789836"
+    ]
+  },
+  {
+    "contractId": "1220cb73d56b9f55dedd19fc645e3ab4b58c689f6520144ec55577195c288d381973",
+    "templateId": "#continuum-contracts:Continuum.Auction:SealedBid",
+    "args": {
+      "gp": "continuum-gp-mock::1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e",
+      "buyer": "continuum-buyerC-mock::1220e842f5230c193c236173160bec03da8f034bf4f4ead458f5e816104edfbbec7c",
+      "dealId": "M1",
+      "pctOfNav": "0.91",
+      "capacity": "250000000.0",
+      "salt": "salt-buyerC"
+    },
+    "stakeholders": [
+      "continuum-buyerC-mock::1220e842f5230c193c236173160bec03da8f034bf4f4ead458f5e816104edfbbec7c"
+    ]
+  },
+  {
+    "contractId": "12201f9e9c59003d7942603738c83c63081f5d7349c2df0cddc06542d12115533ece",
+    "templateId": "#continuum-contracts:Continuum.Auction:RevealedBid",
+    "args": {
+      "gp": "continuum-gp-mock::1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e",
+      "buyer": "continuum-buyer-mock::1220b982c704c853a6497721ad46bd15bbb68bb46123603e380b1ffe26ccd3d5abd8",
+      "dealId": "M1",
+      "pctOfNav": "0.96",
+      "capacity": "600000000.0",
+      "revealedAt": "2026-07-15T09:00:00Z"
+    },
+    "stakeholders": [
+      "continuum-buyer-mock::1220b982c704c853a6497721ad46bd15bbb68bb46123603e380b1ffe26ccd3d5abd8",
+      "continuum-gp-mock::1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e"
+    ]
+  },
+  {
+    "contractId": "1220c4c2482e48bc982b8efe3fcc26911e0a09497f6a03b3f6cec8d7b6492ee7a04c",
+    "templateId": "#continuum-contracts:Continuum.Auction:RevealedBid",
+    "args": {
+      "gp": "continuum-gp-mock::1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e",
+      "buyer": "continuum-buyerB-mock::12207dba68cc1122592eeeed453184f6fa2e2dc380cc52ded44770b1c1328a789836",
+      "dealId": "M1",
+      "pctOfNav": "0.94",
+      "capacity": "500000000.0",
+      "revealedAt": "2026-07-15T09:00:00Z"
+    },
+    "stakeholders": [
+      "continuum-buyerB-mock::12207dba68cc1122592eeeed453184f6fa2e2dc380cc52ded44770b1c1328a789836",
+      "continuum-gp-mock::1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e"
+    ]
+  },
+  {
+    "contractId": "12206091c9d2bf28ebf79746fdd7057d49f143d2943c683382ae69cc8910bef85a55",
+    "templateId": "#continuum-contracts:Continuum.Auction:RevealedBid",
+    "args": {
+      "gp": "continuum-gp-mock::1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e",
+      "buyer": "continuum-buyerC-mock::1220e842f5230c193c236173160bec03da8f034bf4f4ead458f5e816104edfbbec7c",
+      "dealId": "M1",
+      "pctOfNav": "0.91",
+      "capacity": "250000000.0",
+      "revealedAt": "2026-07-15T09:00:00Z"
+    },
+    "stakeholders": [
+      "continuum-buyerC-mock::1220e842f5230c193c236173160bec03da8f034bf4f4ead458f5e816104edfbbec7c",
+      "continuum-gp-mock::1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e"
+    ]
+  },
+  {
+    "contractId": "122057c7083d95aad51d143db2c36efe9e8ac1f27a24a74a8374b8396d3eac6c63fb",
     "templateId": "#continuum-contracts:Continuum.Election:LPElection",
     "args": {
       "lp": "continuum-lpExiting-mock::1220445ebb4499ef2f118cca6d83e36d02265ea27df8c217390dbfbc3ce76b4fd5dc",
@@ -61,7 +145,7 @@
     ]
   },
   {
-    "contractId": "12200132f2b8dc679f37c0a76a25c7e2fd64348daa22fe4e0173b56a7135b1add3a1",
+    "contractId": "122026387265295eda09956f9942e35d3b774aac6fe18a93423bd9645e36c0747828",
     "templateId": "#continuum-contracts:Continuum.Valuation:ValuationReport",
     "args": {
       "agent": "continuum-valuer-mock::12209e995d09b72530f1a67c87bbe7024fedf5a479f082f2f16dbce4a3a1a312a59d",
@@ -79,7 +163,7 @@
     ]
   },
   {
-    "contractId": "12208bc3eded2a66cb046d5a4508e7f4cc52e78146b04b0bbc11568409901c46abb8",
+    "contractId": "122084f5d7f9a10570bcbff56400feae3fb33108c3fd87d5a47b2ade2cc1ac3ccdd7",
     "templateId": "#continuum-contracts:Continuum.Valuation:FairnessOpinion",
     "args": {
       "provider": "continuum-lpac-mock::12207264af1f23c82a6edd0f8ff3c3663f4b4fead990465bfa1920fa3fc77fe445ea",
@@ -97,7 +181,7 @@
     ]
   },
   {
-    "contractId": "1220a1936de99ddd587eb71e8e2f953c8621f2d363d46729bf4dbfdf372bdb11ec52",
+    "contractId": "1220a49b114e9adc5027f160061f4b0dd456c055f75e70119e308e26887d38dabf57",
     "templateId": "#continuum-contracts:Continuum.Auction:AuctionCertificate",
     "args": {
       "gp": "continuum-gp-mock::1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e",
@@ -105,7 +189,13 @@
       "dealId": "M1",
       "clearingPct": "0.96",
       "leadBuyer": "continuum-buyer-mock::1220b982c704c853a6497721ad46bd15bbb68bb46123603e380b1ffe26ccd3d5abd8",
-      "bidTabulationHash": "deadbeef"
+      "bidCount": 3,
+      "bidLow": "0.91",
+      "bidHigh": "0.96",
+      "leadWasHighest": true,
+      "justification": null,
+      "bidTabulationHash": "ac23a0426c12a1d661130f3f87d341b23e6ea98b1b1786679fa6b48701e6d595",
+      "selectedAt": "2026-07-15T09:00:00Z"
     },
     "stakeholders": [
       "continuum-gp-mock::1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e",
@@ -113,7 +203,7 @@
     ]
   },
   {
-    "contractId": "12205b7e946c41e2cf49de2a78f863c0014c1a40d4fe060813648b94704045491ed2",
+    "contractId": "12204b324c95891205a86cabc786d8ae3bbd702037a2f92fc319adc308b44689cc58",
     "templateId": "#continuum-contracts:Continuum.Consent:LPACConsent",
     "args": {
       "gp": "continuum-gp-mock::1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e",
@@ -128,7 +218,7 @@
     ]
   },
   {
-    "contractId": "1220c6a611c15b45632a67a8e25a475c9ae27beba6f9af0ac79e82addc35b8e28f87",
+    "contractId": "122092e1b334fb406351a1643ad999f5262ac89b166122c39957b4a4a60caae87150",
     "templateId": "#continuum-contracts:Continuum.Issuance:PurchaseAgreement",
     "args": {
       "oldFund": "continuum-gp-mock::1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e",
@@ -145,7 +235,7 @@
     ]
   },
   {
-    "contractId": "12204b7244e70b6ec8f88671ba6fd83646348d4c0548ff312f46f31f412425b909c6",
+    "contractId": "12200a25006b4a042c9e8e5f9553150825c1921458e738a2ca0ab93d296429eff44a",
     "templateId": "#continuum-contracts:Continuum.Issuance:IssuanceBasis",
     "args": {
       "gp": "continuum-gp-mock::1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e",
@@ -162,7 +252,7 @@
     ]
   },
   {
-    "contractId": "12202f9bb3aa8bb2c49e6a19bb38f2edaace1491caf5ffc48484b23fbb5dd688553c",
+    "contractId": "12200d4a6e413851f1d6e8fdd9a808d6ac269ad64f2ecc37f300fdb4961c853fa1b0",
     "templateId": "#continuum-contracts:Continuum.Registry:RegistryHolding",
     "args": {
       "admin": "continuum-gp-mock::1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e",
@@ -172,7 +262,7 @@
       "locked": false,
       "meta_": {
         "continuum/valuation-sha256": "fb79d03a6e7b739acd70f090b10aabdf39771c63292e92bb3fc59162096b0440",
-        "continuum/issuance-basis": "12204b7244e70b6ec8f88671ba6fd83646348d4c0548ff312f46f31f412425b909c6"
+        "continuum/issuance-basis": "12200a25006b4a042c9e8e5f9553150825c1921458e738a2ca0ab93d296429eff44a"
       }
     },
     "stakeholders": [
@@ -181,7 +271,7 @@
     ]
   },
   {
-    "contractId": "1220281f34963a680f9ebb6cc280d179791ce724cc02124fd4033d190810924b0606",
+    "contractId": "1220e78cee3d2ae70a7eb0753f65a6db3df3c18c0b56af9d244d99f4aaa1c212a109",
     "templateId": "#continuum-contracts:Continuum.Registry:RegistryHolding",
     "args": {
       "admin": "continuum-gp-mock::1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e",
@@ -197,7 +287,7 @@
     ]
   },
   {
-    "contractId": "122081e28a7e8e7f6b1d6aaeed0e59e4c36aa9f967d79cfcedf17176cd8bb74b84e9",
+    "contractId": "12204e688c5afa6207770b29d2034c9c8214580bd4480a8f1ee9c73eb31a6666b869",
     "templateId": "#continuum-contracts:Continuum.Participation:AcceptedParticipation",
     "args": {
       "gp": "continuum-gp-mock::1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e",
@@ -209,7 +299,7 @@
     ]
   },
   {
-    "contractId": "122075919ca0586c1dc8bea8670565637b7c2e5114254796ab16be6a0b04f4989d5a",
+    "contractId": "122028cf2e733e5245227113890d8324f1a864464e94f9e1fc45ad5fc218e53aa1b5",
     "templateId": "#continuum-contracts:Continuum.Deal:SettlementReceipt",
     "args": {
       "gp": "continuum-gp-mock::1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e",

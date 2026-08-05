@@ -12,6 +12,11 @@
 // Mirrors app/scripts/close-wallets.ts, the sequence proven on devnet.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createSandbox } from './spine';
+// Drive the sandbox with the SAME command builders and hashing the browser uses, so
+// this test and the UI cannot drift apart: if a builder changes shape, this breaks.
+import * as ops from '../src/lib/ops';
+import { commitOf, tabulationHash } from '../src/lib/auctionHash';
+import { BID_BOOK, BIDDER_ROLES } from '../src/lib/useLedger';
 
 const P = '#continuum-contracts';
 const T = {
@@ -102,12 +107,14 @@ const balance = async (role: string, owner: string, instId: string): Promise<num
 beforeAll(async () => {
   const r = await app.request('/registry');
   ({ parties, deal } = await r.json());
-  for (const role of ['gp', 'buyer', 'lpExiting', 'lpRolling', 'lpac', 'valuer']) await login(role);
+  for (const role of ['gp', 'buyer', 'buyerB', 'buyerC', 'lpExiting', 'lpRolling', 'lpac', 'valuer']) {
+    await login(role);
+  }
 });
 
 describe('sandbox ledger', () => {
   it('runs the full close the way the UI drives it', async () => {
-    const { gp, buyer, lpExiting: lp, lpac, valuer } = parties;
+    const { gp, buyer, buyerB, buyerC, lpExiting: lp, lpac, valuer } = parties;
     const NOW = new Date().toISOString();
 
     // ── the GP opens the room ────────────────────────────────────────────────
@@ -120,8 +127,8 @@ describe('sandbox ledger', () => {
           templateId: T.deal,
           createArguments: {
             gp, vehicle: gp, oldFund: gp, lpac, regulator: lpac,
-            room: [buyer, lp, parties.lpRolling],
-            fund: 'Meridian Growth Fund III', cv: deal.cv, asset: 'Project Atlas', refNav: REF_NAV,
+            room: [buyer, buyerB, lp, parties.lpRolling],
+            fund: 'Meridian Growth Fund III', cv: deal.cv, dealId: deal.dealId, asset: 'Project Atlas', refNav: REF_NAV,
             electionDeadline: '2026-12-31T00:00:00Z', clearingPrice: null,
             gpCommitment: '0.0', carryCrystallized: '0.0', stage: 'Setup',
           },
@@ -134,7 +141,122 @@ describe('sandbox ledger', () => {
       await act(role, [{ ExerciseCommand: { templateId: T.deal, contractId: await dealCid(), choice, choiceArgument } }]);
     };
 
-    await advance('gp', 'SetClearing', { p: CLEARING });
+    // ── THE AUCTION ──────────────────────────────────────────────────────────
+    // Consent cannot be recorded yet: there is no lead and no price to consent to.
+    await expect(advance('lpac', 'RecordConsent')).rejects.toThrow(/lead selection/i);
+
+    // The GP commits to the competition BEFORE it can see anything: a deadline it
+    // cannot close early, and a minimum book it cannot shrink.
+    const bidDeadline = new Date(Date.now() + 400).toISOString();
+    // far enough out that the happy path never trips it; the exclusion path has its
+    // own Daml tests (nonRevealerCanBeExcluded / revealedBidCannotBeExcluded)
+    const revealDeadline = new Date(Date.now() + 600_000).toISOString();
+    const finalists = [buyer, buyerB, buyerC];
+    await act('gp', [ops.openBidding(await dealCid(), { bidDeadline, revealDeadline, finalists, minBids: 3 })]);
+    expect(pick(await acs('gp', 'Deal:ContinuationDeal')).args.stage).toBe('Bidding');
+    const solicitationCid = pick(await acs('gp', 'Auction:Solicitation')).contractId;
+
+    // Each finalist seals a bid and files its salted commitment, in ONE transaction —
+    // a bid can never exist without the marker the reveal path depends on.
+    for (const [role, party] of [['buyer', buyer], ['buyerB', buyerB], ['buyerC', buyerC]] as const) {
+      const { pctOfNav, capacity } = BID_BOOK[role];
+      const salt = `salt-${role}`;
+      await act(role, [
+        ops.sealedBid({ gp, buyer: party, deal: deal.dealId, pctOfNav, capacity, salt }),
+        ops.fileBid(solicitationCid, {
+          buyer: party,
+          commitHash: await commitOf(deal.dealId, party, pctOfNav, capacity, salt),
+        }),
+      ]);
+    }
+
+    // PRIVACY, mid-window: the GP can COUNT the bids it cannot READ.
+    expect(await acs('gp', 'Auction:BidFiled')).toHaveLength(3);
+    expect(await acs('buyer', 'Auction:SealedBid')).toHaveLength(1); // its own, and only its own
+    expect(await acs('gp', 'Auction:SealedBid')).toHaveLength(0); // …the GP never sees one
+    expect(await acs('lpac', 'Auction:SealedBid')).toHaveLength(0);
+    expect(await acs('buyerB', 'Auction:SealedBid')).toHaveLength(1); // a rival sees only its own
+
+    // The window cannot be slammed shut early once the marker count looks convenient.
+    await expect(
+      act('gp', [ops.closeBidding(solicitationCid, [])]),
+    ).rejects.toThrow(/before the deadline/i);
+    await new Promise((r) => setTimeout(r, 450));
+
+    const markerCids = (await acs('gp', 'Auction:BidFiled')).map((c) => c.contractId);
+    await act('gp', [ops.closeBidding(solicitationCid, markerCids)]);
+
+    // The LPAC attests the roster is the WHOLE book. That signature is what makes the
+    // certificate unforgeable and the recusal gate un-prunable.
+    const proposalCid = pick(await acs('lpac', 'Auction:BookSealProposal')).contractId;
+    await act('lpac', [ops.attestSeal(proposalCid)]);
+
+    // Each finalist unseals against its own invite; the ledger checks the content
+    // against the commitment filed before the deadline.
+    for (const [role, party] of [['buyer', buyer], ['buyerB', buyerB], ['buyerC', buyerC]] as const) {
+      const invite = pick(await acs(role, 'Auction:RevealInvite'), (c) => c.args.buyer === party);
+      const bid = pick(await acs(role, 'Auction:SealedBid'));
+      await act(role, [ops.revealBid(bid.contractId, invite.contractId)]);
+    }
+
+    // PRIVACY, post-reveal: the GP tabulates the book; rivals still see only their own;
+    // the LPAC gets the certificate, never the tape.
+    expect(await acs('gp', 'Auction:RevealedBid')).toHaveLength(3);
+    expect(await acs('buyerB', 'Auction:RevealedBid')).toHaveLength(1);
+    expect(await acs('lpac', 'Auction:RevealedBid')).toHaveLength(0);
+
+    // FORGERY: the GP cannot mint a certificate by hand. This is the whole fix —
+    // before it, the GP simply asserted whatever price it liked.
+    await expect(
+      act('gp', [
+        {
+          CreateCommand: {
+            templateId: T.cert,
+            createArguments: {
+              gp, lpac, dealId: deal.dealId, clearingPct: '0.99', leadBuyer: buyer,
+              bidCount: '3', bidLow: '0.99', bidHigh: '0.99', leadWasHighest: true,
+              justification: null, bidTabulationHash: 'beef', selectedAt: NOW,
+            },
+          },
+        },
+      ]),
+    ).rejects.toThrow(/authorization/i);
+
+    // The GP nominates a lead. Note there is no price anywhere in this command.
+    const revealed = await acs('gp', 'Auction:RevealedBid');
+    const leadCid = pick(revealed, (c) => c.args.buyer === buyer).contractId;
+    await act('gp', [
+      ops.selectLead(pick(await acs('gp', 'Auction:SealedBook')).contractId, {
+        revealedCids: revealed.map((c) => c.contractId),
+        leadCid,
+        justification: null,
+      }),
+    ]);
+
+    const cert = pick(await acs('gp', 'Auction:AuctionCertificate'));
+    // DERIVED, not typed: the clearing price IS Northbeam's bid.
+    expect(cert.args.clearingPct).toBe(BID_BOOK.buyer.pctOfNav);
+    expect(cert.args.leadBuyer).toBe(buyer);
+    expect(cert.args.leadWasHighest).toBe(true);
+    expect(String(cert.args.bidCount)).toBe('3');
+    expect(cert.args.bidLow).toBe(BID_BOOK.buyerC.pctOfNav); // the spread is real
+    expect(cert.args.bidHigh).toBe(BID_BOOK.buyer.pctOfNav);
+    // the digest covers the whole book, recomputed independently here
+    expect(cert.args.bidTabulationHash).toBe(
+      await tabulationHash(deal.dealId, BIDDER_ROLES.map((role) => ({
+        buyer: parties[role === 'buyer' ? 'buyer' : role],
+        pctOfNav: BID_BOOK[role].pctOfNav,
+        capacity: BID_BOOK[role].capacity,
+      }))),
+    );
+    // the demo cap table still ties out, because the winning bid landed on it
+    expect(cert.args.clearingPct).toBe(CLEARING);
+
+    // Carry the derived price onto the deal.
+    await act('gp', [ops.applyAuctionResult(await dealCid(), cert.contractId)]);
+    const priced = pick(await acs('gp', 'Deal:ContinuationDeal'));
+    expect(priced.args.stage).toBe('LeadSelected');
+    expect(priced.args.clearingPrice).toBe(CLEARING);
 
     // AUTHORITY: consent is the LPAC's to give. The GP holding the pen would be the whole
     // conflict of interest, so the ledger must refuse it.
@@ -144,15 +266,7 @@ describe('sandbox ledger', () => {
     await advance('gp', 'OpenElections');
     expect(pick(await acs('gp', 'Deal:ContinuationDeal')).args.stage).toBe('Electing');
 
-    // ── PRIVACY: the sealed auction and the elections ────────────────────────
-    await act('buyer', [
-      {
-        CreateCommand: {
-          templateId: T.sealedBid,
-          createArguments: { gp, buyer, dealId: deal.dealId, pctOfNav: CLEARING, capacity: '600000000.0' },
-        },
-      },
-    ]);
+    // ── PRIVACY: the elections ───────────────────────────────────────────────
     await act('lpExiting', [
       {
         CreateCommand: {
@@ -161,10 +275,6 @@ describe('sandbox ledger', () => {
         },
       },
     ]);
-
-    expect(await acs('buyer', 'Auction:SealedBid')).toHaveLength(1); // the bidder sees its own bid
-    expect(await acs('gp', 'Auction:SealedBid')).toHaveLength(0); // …the GP never does
-    expect(await acs('lpac', 'Auction:SealedBid')).toHaveLength(0);
     expect(await acs('gp', 'Election:LPElection')).toHaveLength(0); // …nor an LP's election
     expect(await acs('lpRolling', 'Election:LPElection')).toHaveLength(0); // …nor a peer LP
 
@@ -178,14 +288,6 @@ describe('sandbox ledger', () => {
         CreateCommand: {
           templateId: T.opinion,
           createArguments: { provider: lpac, gp, lpac, dealId: deal.dealId, fairLow: '0.9', fairHigh: '1.0', opinionDate: CLOSE_DATE, contentHash: 'beef' },
-        },
-      },
-    ]);
-    await act('gp', [
-      {
-        CreateCommand: {
-          templateId: T.cert,
-          createArguments: { gp, lpac, dealId: deal.dealId, clearingPct: CLEARING, leadBuyer: buyer, bidTabulationHash: 'beef' },
         },
       },
     ]);

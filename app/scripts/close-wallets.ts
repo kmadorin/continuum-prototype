@@ -1,7 +1,9 @@
 // app/scripts/close-wallets.ts — THE THESIS PROOF: a full continuation-fund close on
 // LIVE devnet assembled ENTIRELY from single-party EXTERNAL-WALLET signatures.
-// 4 real wallets (gp, buyer, lpExiting, lpac), each holds its own Ed25519 key and signs
-// its OWN transactions via interactive submission. Multi-party authority is built via
+// 8 real wallets (gp, 3 bidding buyers, 2 LPs, lpac, valuer), each holds its own Ed25519
+// key and signs its OWN transactions via interactive submission. The clearing price is
+// DERIVED from a real sealed-bid auction (commit → seal → reveal → SelectLead), never
+// typed by the GP. Multi-party authority is built via
 // propose-accept (ExecDelegationProposal→EDP_Accept, OldFundInterestOffer→OFI_Accept,
 // DealParticipation→Accept), NOT multi-actAs — because Canton 3.5 interactive submission
 // is single-party-only. The gp-only Close consumes the pre-signed authority.
@@ -12,6 +14,11 @@ import { HttpLedgerClient } from '../ledger-client/src/client';
 import { WalletClient } from '../ledger-client/src/wallet';
 import { keyFromMnemonic, generateMnemonic, type Ed25519Key } from '../ledger-client/src/ed25519';
 import { VALUATION_SHA256, FAIRNESS_SHA256, PSA_SHA256 } from '../custody/docs/hashes';
+import { BID_BOOK_LIST } from '../bid-book';
+// The ONE implementation of the commitment/tabulation format, shared with the browser
+// (lifecycle-check.ts already proves the import works from a Node script). A local copy
+// here would fail late — at reveal, on a bid already sealed.
+import { commitOf } from '../web/src/lib/auctionHash';
 
 const API = 'https://ledger-api.validator.devnet.sandbox.fivenorth.io';
 const AUTH = 'https://auth.sandbox.fivenorth.io/application/o/token/';
@@ -49,6 +56,12 @@ const T = {
   opinion: '#continuum-contracts:Continuum.Valuation:FairnessOpinion',
   cert: '#continuum-contracts:Continuum.Auction:AuctionCertificate',
   sealedBid: '#continuum-contracts:Continuum.Auction:SealedBid',
+  solicitation: '#continuum-contracts:Continuum.Auction:Solicitation',
+  bidFiled: '#continuum-contracts:Continuum.Auction:BidFiled',
+  bookProp: '#continuum-contracts:Continuum.Auction:BookSealProposal',
+  sealedBook: '#continuum-contracts:Continuum.Auction:SealedBook',
+  revealInvite: '#continuum-contracts:Continuum.Auction:RevealInvite',
+  revealedBid: '#continuum-contracts:Continuum.Auction:RevealedBid',
   election: '#continuum-contracts:Continuum.Election:LPElection',
   consent: '#continuum-contracts:Continuum.Consent:LPACConsent',
   psa: '#continuum-contracts:Continuum.Issuance:PurchaseAgreement',
@@ -63,6 +76,9 @@ const T = {
 
 const RUN = Date.now();
 const CV = `Meridian CV I ${RUN}`;
+// The deal's join key, distinct from the display-only cv. OpenBidding stamps it onto the
+// Solicitation, the certificate inherits it, and ValidateIssuance binds every antecedent
+// (valuation, fairness, consent, PSA, basis) to it. SettlementReceipt still keys on cv.
 const DEAL_ID = 'M1';
 // $500M institutional scale — matches the Kroll valuation report ($500M NAV, $480–520M range).
 //
@@ -82,6 +98,14 @@ const buyerUnits = '288000000.0'; // 96% × 300M — the buyer funds the cash pa
 const rollerUnits = '192000000.0'; // 96% × 200M — the roller's stake, repriced into CV units
 const cashAmt = '288000000.0'; // 96% × 300M — proceeds to the exiting LP
 const fairnessHash = 'continuum-fairness-v1', contentHash = 'deadbeef';
+// The bid book: Northbeam (buyer) WINS, so the DERIVED clearing price lands on the
+// demo's 0.96 and every settlement figure below is unchanged. One definition, shared
+// with the web app and the fixture generator (app/bid-book.ts).
+const BOOK = BID_BOOK_LIST;
+const saltOf = (role: string) => `salt-${role}-${RUN}`;
+// The window only needs to outlive the three FileBid submissions (each ~1 signed tx +
+// a short poll); CloseBidding then waits the remainder out. See the note at OpenBidding.
+const BID_WINDOW_MS = 45_000;
 const NOW = new Date().toISOString(), CLOSE_DATE = '2026-06-30', ELECTION_DEADLINE = '2026-12-31T00:00:00Z';
 const USDC = 'USDC', UNIT = 'MERIDIAN-CV-I';
 
@@ -103,7 +127,8 @@ async function main() {
   // and the ROLLING LP is a first-class counterparty — it accepts a delegation and an old-fund
   // interest, and receives its own repriced unit leg. Rolling out of the old fund is still
   // leaving the old fund, so its interest burns in the same atomic Close as the seller's.
-  for (const role of ['gp', 'buyer', 'lpExiting', 'lpRolling', 'lpac', 'valuer']) {
+  // buyerB/buyerC are the syndicate bidders: a sealed-bid book needs competition.
+  for (const role of ['gp', 'buyer', 'buyerB', 'buyerC', 'lpExiting', 'lpRolling', 'lpac', 'valuer']) {
     console.log(`onboarding ${role}...`);
     const mnemonic = generateMnemonic();
     const key = keyFromMnemonic(mnemonic);
@@ -111,12 +136,12 @@ async function main() {
     W[role] = { party: partyId, key, fp: fingerprint, mnemonic };
     console.log(`  ${role} = ${partyId}`);
   }
-  const gp = W.gp.party, buyer = W.buyer.party, lp = W.lpExiting.party, roller = W.lpRolling.party, lpac = W.lpac.party, valuer = W.valuer.party;
+  const gp = W.gp.party, buyer = W.buyer.party, buyerB = W.buyerB.party, buyerC = W.buyerC.party, lp = W.lpExiting.party, roller = W.lpRolling.party, lpac = W.lpac.party, valuer = W.valuer.party;
 
   // ── SECURITY: party ids → public registry; keys → gitignored file (never commit) ──
   writeFileSync(new URL('../party-registry.json', import.meta.url),
     JSON.stringify({ namespace: NS, synchronizerId: sync, packageName: 'continuum-contracts',
-      parties: { gp, buyer, lpExiting: lp, lpRolling: roller, lpac, valuer } }, null, 2));
+      parties: { gp, buyer, buyerB, buyerC, lpExiting: lp, lpRolling: roller, lpac, valuer } }, null, 2));
   const keysPath = new URL('../wallet-keys.json', import.meta.url);
   const ignored = execSync('git check-ignore app/wallet-keys.json || true', { cwd: `${process.cwd()}/..` }).toString().trim();
   if (!ignored.endsWith('wallet-keys.json')) throw new Error('REFUSING to write keys: app/wallet-keys.json is NOT gitignored');
@@ -149,19 +174,85 @@ async function main() {
   // ── deal Setup → Electing (gp signs SetClearing/OpenElections; LPAC signs RecordConsent) ──
   let dealCid = await act('gp', 'create deal', [{ CreateCommand: { templateId: T.deal, createArguments: {
     gp, vehicle: gp, oldFund: gp, lpac, regulator: lpac, room: [buyer, lp, roller],
-    fund: 'Meridian Growth Fund III', cv: CV, asset: 'Project Atlas', refNav,
+    fund: 'Meridian Growth Fund III', cv: CV, dealId: DEAL_ID, asset: 'Project Atlas', refNav,
     electionDeadline: ELECTION_DEADLINE, clearingPrice: null, gpCommitment: '0.0', carryCrystallized: '0.0', stage: 'Setup' } } }],
     T.deal, gp, (a: any) => a.args.cv === CV);
   const advance = async (role: string, choice: string, arg: any) => {
     dealCid = await act(role, `deal.${choice}`, [{ ExerciseCommand: { templateId: T.deal, contractId: dealCid, choice, choiceArgument: arg } }], T.deal, gp, (a: any) => a.args.cv === CV);
   };
-  await advance('gp', 'SetClearing', { p: clearingPct });
-  await advance('lpac', 'RecordConsent', {});   // now lpac-controlled (1.1.0)
+  // poll for a contract already expected to exist in `as`'s view (no before-diff)
+  const findOne = async (tid: string, as: string, pred: (a: any) => boolean, what: string): Promise<any> => {
+    for (let i = 0; i < 12; i++) {
+      const hits = (await reads.activeContracts(as, { templateId: suffix(tid) })).filter(pred);
+      if (hits.length) return hits[hits.length - 1];
+      await new Promise(r => setTimeout(r, 700));
+    }
+    throw new Error(`${what}: not found in view of ${as}`);
+  };
+
+  // ── THE AUCTION: Setup → Bidding → sealed book → reveals → derived price ─────
+  // The GP fixes its competition commitment (deadline + minBids) BEFORE any bid exists.
+  // TIME MODEL: devnet runs on wall-clock ledger time and FileBid asserts now < deadline,
+  // so a past deadline is impossible — the deadline goes a short window into the future,
+  // the three bids file inside it, and the script then WAITS it out before CloseBidding
+  // (which asserts now >= deadline). 45s comfortably covers 3 signed txs + polling.
+  console.log('\n--- sealed-bid auction (the price is derived, not typed) ---');
+  const bidDeadlineMs = Date.now() + BID_WINDOW_MS;
+  await advance('gp', 'OpenBidding', { bidDeadline: new Date(bidDeadlineMs).toISOString(), finalists: [buyer, buyerB, buyerC], minBids: 3 });
+  const solCid = (await findOne(T.solicitation, gp, (a: any) => a.args.dealId === DEAL_ID, 'Solicitation')).contractId;
+
+  // Each finalist's SealedBid + FileBid go in ONE transaction (same rule the UI enforces):
+  // a bid cannot exist without the room seeing THAT it exists — while the amount stays in
+  // the buyer-only SealedBid and only a salted commitment leaves the wallet.
+  const bids: { role: string; party: string; pct: string; sealedCid: string; markerCid: string; revealedCid?: string }[] = [];
+  for (const b of BOOK) {
+    const party = W[b.role].party;
+    const markerCid = await act(b.role, `SealedBid+FileBid(${b.role})`, [
+      { CreateCommand: { templateId: T.sealedBid, createArguments: { gp, buyer: party, dealId: DEAL_ID, pctOfNav: b.pctOfNav, capacity: b.capacity, salt: saltOf(b.role) } } },
+      { ExerciseCommand: { templateId: T.solicitation, contractId: solCid, choice: 'FileBid', choiceArgument: { buyer: party, commitHash: await commitOf(DEAL_ID, party, b.pctOfNav, b.capacity, saltOf(b.role)) } } },
+    ], T.bidFiled, gp, (a: any) => a.args.buyer === party && a.args.dealId === DEAL_ID);
+    const sealedCid = (await findOne(T.sealedBid, party, (a: any) => a.args.buyer === party && a.args.dealId === DEAL_ID, `SealedBid(${b.role})`)).contractId;
+    bids.push({ role: b.role, party, pct: b.pctOfNav, sealedCid, markerCid });
+  }
+
+  // wait out the remainder of the bid window (+skew slack) so CloseBidding's
+  // now >= deadline assert holds at sequencing time
+  const waitMs = bidDeadlineMs + 5_000 - Date.now();
+  if (waitMs > 0) { console.log(`  … waiting ${(waitMs / 1000).toFixed(0)}s for the bid window to close`); await new Promise(r => setTimeout(r, waitMs)); }
+
+  const bookPropCid = await act('gp', 'CloseBidding', [{ ExerciseCommand: { templateId: T.solicitation, contractId: solCid, choice: 'CloseBidding', choiceArgument: { markerCids: bids.map(x => x.markerCid) } } }], T.bookProp, gp, (a: any) => a.args.dealId === DEAL_ID);
+  const sealedBookCid = await act('lpac', 'AttestSeal', [{ ExerciseCommand: { templateId: T.bookProp, contractId: bookPropCid, choice: 'AttestSeal', choiceArgument: {} } }], T.sealedBook, lpac, (a: any) => a.args.dealId === DEAL_ID);
+
+  // each finalist unseals against its OWN invite (peers never see each other's)
+  for (const x of bids) {
+    const inviteCid = (await findOne(T.revealInvite, x.party, (a: any) => a.args.buyer === x.party && a.args.dealId === DEAL_ID, `RevealInvite(${x.role})`)).contractId;
+    x.revealedCid = await act(x.role, `Reveal(${x.role})`, [{ ExerciseCommand: { templateId: T.sealedBid, contractId: x.sealedCid, choice: 'Reveal', choiceArgument: { inviteCid } } }], T.revealedBid, x.party, (a: any) => a.args.buyer === x.party && a.args.dealId === DEAL_ID);
+  }
+
+  // SelectLead DERIVES clearingPct from the lead's revealed bid and mints the gp+lpac
+  // certificate — the bare CreateCommand this script used to issue is now impossible.
+  const lead = bids.find(x => x.role === 'buyer')!;
+  const acCid = await act('gp', 'SelectLead', [{ ExerciseCommand: { templateId: T.sealedBook, contractId: sealedBookCid, choice: 'SelectLead', choiceArgument: { revealedCids: bids.map(x => x.revealedCid), leadCid: lead.revealedCid, justification: null } } }], T.cert, gp, (a: any) => a.args.dealId === DEAL_ID);
+  const cert = await findOne(T.cert, gp, (a: any) => a.contractId === acCid, 'AuctionCertificate');
+  // THE POINT: nobody typed 0.96 into the certificate — it is the lead's own bid.
+  if (Number(cert.args.clearingPct) !== Number(clearingPct)) throw new Error(`cert.clearingPct ${cert.args.clearingPct} != ${clearingPct} — the derived price drifted from the lead bid`);
+  if (cert.args.leadBuyer !== buyer || Number(cert.args.bidCount) !== 3 || Number(cert.args.bidLow) !== 0.91 || Number(cert.args.bidHigh) !== 0.96 || cert.args.leadWasHighest !== true) {
+    throw new Error(`cert disclosure package wrong: ${JSON.stringify(cert.args)}`);
+  }
+  console.log(`  cert: clearingPct=${cert.args.clearingPct} (derived) lead=${cert.args.leadBuyer.split('::')[0]} spread=[${cert.args.bidLow}, ${cert.args.bidHigh}] of ${cert.args.bidCount}`);
+
+  // Bidding → LeadSelected: the price reaches the deal ONLY through the certificate.
+  await advance('gp', 'ApplyAuctionResult', { certCid: acCid });
+  const dealNow = await findOne(T.deal, gp, (a: any) => a.args.cv === CV, 'ContinuationDeal');
+  if (Number(dealNow.args.clearingPrice) !== Number(clearingPct)) throw new Error(`deal.clearingPrice ${dealNow.args.clearingPrice} != ${clearingPct} — ApplyAuctionResult must carry the derived price`);
+  console.log(`  deal: stage=${dealNow.args.stage} clearingPrice=${dealNow.args.clearingPrice} (from the certificate)`);
+
+  // LPAC consents against a KNOWN lead and price (RecordConsent requires LeadSelected).
+  await advance('lpac', 'RecordConsent', {});
   await advance('gp', 'OpenElections', {});
 
-  // ── visible per-role economic decisions: buyer signs a real SealedBid, lp a real LPElection ──
+  // ── visible per-role economic decisions: the LPs sign real LPElections ──────
   console.log('\n--- per-role signed economic decisions ---');
-  await act('buyer', 'SealedBid', [{ CreateCommand: { templateId: T.sealedBid, createArguments: { gp, buyer, dealId: DEAL_ID, pctOfNav: clearingPct, capacity: '600000000.0' } } }], T.sealedBid, buyer, (a: any) => a.args.buyer === buyer);
   // Two elections that compose: sellNav + rollNav = refNav (Clearing.daml's identity).
   await act('lpExiting', 'LPElection(sell)', [{ CreateCommand: { templateId: T.election, createArguments: { lp, dealId: DEAL_ID, positionNav: exitingNav, rollNav: '0.0', sellNav: exitingNav, disclosureHash: contentHash } } }], T.election, lp, (a: any) => a.args.lp === lp);
   await act('lpRolling', 'LPElection(roll)', [{ CreateCommand: { templateId: T.election, createArguments: { lp: roller, dealId: DEAL_ID, positionNav: rollingNav, rollNav: rollingNav, sellNav: '0.0', disclosureHash: contentHash } } }], T.election, roller, (a: any) => a.args.lp === roller);
@@ -170,9 +261,10 @@ async function main() {
   console.log('\n--- antecedent DAG + IssuanceBasis ---');
   // The independent VALUER (Kroll) signs the ValuationReport — agent = valuer (≠ gp ≠ lpac);
   // contentHash = the REAL sha256 of the served valuation-report.html (the on-chain anchor).
-  const vrCid = await act('valuer', 'ValuationReport', [{ CreateCommand: { templateId: T.valuation, createArguments: { agent: valuer, gp, dealId: DEAL_ID, navLow: '480000000.0', navHigh: '520000000.0', asOfDate: CLOSE_DATE, contentHash: VALUATION_SHA256 } } }], T.valuation, gp, (a: any) => a.args.dealId === DEAL_ID && a.args.gp === gp);
+  const vrCid = await act('valuer', 'ValuationReport', [{ CreateCommand: { templateId: T.valuation, createArguments: { agent: valuer, gp, dealId: DEAL_ID, navLow: '480000000.0', navHigh: '520000000.0', asOfDate: CLOSE_DATE, contentHash: VALUATION_SHA256, lpac } } }], T.valuation, gp, (a: any) => a.args.dealId === DEAL_ID && a.args.gp === gp);
   const foCid = await act('lpac', 'FairnessOpinion', [{ CreateCommand: { templateId: T.opinion, createArguments: { provider: lpac, gp, lpac, dealId: DEAL_ID, fairLow: '0.9', fairHigh: '1.0', opinionDate: CLOSE_DATE, contentHash: FAIRNESS_SHA256 } } }], T.opinion, gp, (a: any) => a.args.dealId === DEAL_ID && a.args.gp === gp);
-  const acCid = await act('gp', 'AuctionCertificate', [{ CreateCommand: { templateId: T.cert, createArguments: { gp, lpac, dealId: DEAL_ID, clearingPct, leadBuyer: buyer, bidTabulationHash: contentHash } } }], T.cert, gp, (a: any) => a.args.dealId === DEAL_ID);
+  // (no AuctionCertificate create here — acCid came out of SelectLead above, which is
+  // the ONLY way a certificate can exist now that it is signatory gp+lpac)
   const lcCid = await act('lpac', 'LPACConsent', [{ CreateCommand: { templateId: T.consent, createArguments: { gp, lpac, dealId: DEAL_ID, recusals: [], granted: true } } }], T.consent, gp, (a: any) => a.args.dealId === DEAL_ID && a.args.gp === gp);
   const psaCid = await act('gp', 'PurchaseAgreement', [{ CreateCommand: { templateId: T.psa, createArguments: { oldFund: gp, vehicle: gp, dealId: DEAL_ID, price: psaPrice, refNav, clearingPct, asOfDate: CLOSE_DATE } } }], T.psa, gp, (a: any) => a.args.dealId === DEAL_ID);
   const basisCid = await act('gp', 'IssuanceBasis', [{ CreateCommand: { templateId: T.basis, createArguments: { gp, dealId: DEAL_ID, reconciledNav, clearingPct, psaPrice, reconciliation: 'InRangeOfAll', valuationCids: [vrCid], fairnessCid: foCid, auctionCertCid: acCid, lpacConsentCid: lcCid, psaCid, closeDate: CLOSE_DATE, maxAsOfDays: '120' } } }], T.basis, gp, (a: any) => a.args.dealId === DEAL_ID && a.args.gp === gp);

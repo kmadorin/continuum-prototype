@@ -1,7 +1,7 @@
 {
-  "122026da67bbbfb221a287a909fe82330014561f3c7cd085e5e020d6826d9d3659e3": {
-    "updateId": "122026da67bbbfb221a287a909fe82330014561f3c7cd085e5e020d6826d9d3659e3",
-    "commandId": "mock-26da67bb",
+  "1220c14eaa4fd20f2d4d1e2942c787fefe6970669defdc0285a9a51a3229c9aa8358": {
+    "updateId": "1220c14eaa4fd20f2d4d1e2942c787fefe6970669defdc0285a9a51a3229c9aa8358",
+    "commandId": "mock-c14eaa4f",
     "offset": 1,
     "recordTime": "2026-07-15T09:00:00Z",
     "effectiveAt": "2026-07-15T09:00:00Z",
@@ -10,7 +10,7 @@
       {
         "CreatedTreeEvent": {
           "value": {
-            "contractId": "1220bb4e702375e071586af1cc59a6c4998c1ab4d73346b69d7dcb955ef8206330ee",
+            "contractId": "122091d7f74c9a43f5ec0ae6b991d2785a70651af9f2aea3db9a307689815e4e5397",
             "templateId": "#continuum-contracts:Continuum.Deal:ContinuationDeal",
             "createArgument": {
               "dealId": "M1"
@@ -24,9 +24,9 @@
       }
     ]
   },
-  "12209a3581c842b1b4efc41e5e0737ade7c85822cba260b0cf86b33baf6169ab8101": {
-    "updateId": "12209a3581c842b1b4efc41e5e0737ade7c85822cba260b0cf86b33baf6169ab8101",
-    "commandId": "mock-9a3581c8",
+  "12205e4ad8246bd205919466cc8d02b995fbc4b3866e1ea18bccecf352c5b539bdf7": {
+    "updateId": "12205e4ad8246bd205919466cc8d02b995fbc4b3866e1ea18bccecf352c5b539bdf7",
+    "commandId": "mock-5e4ad824",
     "offset": 2,
     "recordTime": "2026-07-15T09:00:00Z",
     "effectiveAt": "2026-07-15T09:00:00Z",
@@ -35,7 +35,7 @@
       {
         "CreatedTreeEvent": {
           "value": {
-            "contractId": "1220f3e3668b2ec250079b25fdaaa19da6fde86e030955b969ee828e036b515d3a5a",
+            "contractId": "1220c05a47da8b6105b71ac8ab82b757073c0fae1fbc79df8e71d421b13973a4ae00",
             "templateId": "#continuum-contracts:Continuum.Deal:ContinuationDeal",
             "createArgument": {
               "dealId": "M1"
@@ -49,9 +49,9 @@
       }
     ]
   },
-  "122067ff0781e7546a72a78760e61bb8e1bfa0e54c1b1059a88951222d12044e1877": {
-    "updateId": "122067ff0781e7546a72a78760e61bb8e1bfa0e54c1b1059a88951222d12044e1877",
-    "commandId": "mock-67ff0781",
+  "12206fe3b9c3f54eece28701838019dbe5b29c597e506e19c9931bbdd26def1103fb": {
+    "updateId": "12206fe3b9c3f54eece28701838019dbe5b29c597e506e19c9931bbdd26def1103fb",
+    "commandId": "mock-6fe3b9c3",
     "offset": 3,
     "recordTime": "2026-07-15T09:00:00Z",
     "effectiveAt": "2026-07-15T09:00:00Z",
@@ -60,32 +60,7 @@
       {
         "CreatedTreeEvent": {
           "value": {
-            "contractId": "12208897877e71e9cc5cb126797764d141fc1939131e936f595e02a9492da6f7eae1",
-            "templateId": "#continuum-contracts:Continuum.Deal:ContinuationDeal",
-            "createArgument": {
-              "dealId": "M1"
-            },
-            "signatories": [
-              "continuum-lpac-mock::12207264af1f23c82a6edd0f8ff3c3663f4b4fead990465bfa1920fa3fc77fe445ea"
-            ],
-            "observers": []
-          }
-        }
-      }
-    ]
-  },
-  "122040793b99d60693f5ee9e0b0707f867ec8e823c12e61cf3c6f8f555d678da43d7": {
-    "updateId": "122040793b99d60693f5ee9e0b0707f867ec8e823c12e61cf3c6f8f555d678da43d7",
-    "commandId": "mock-40793b99",
-    "offset": 4,
-    "recordTime": "2026-07-15T09:00:00Z",
-    "effectiveAt": "2026-07-15T09:00:00Z",
-    "synchronizerId": "global-domain::1220mock",
-    "events": [
-      {
-        "CreatedTreeEvent": {
-          "value": {
-            "contractId": "122096fe140de765acd1bae487ad156824caa9f56375716acf45f9d245c273a1692d",
+            "contractId": "1220aa607b1247cd873accf86e0089d901a198eb84e9c4b8d71dad261ca8b908236b",
             "templateId": "#continuum-contracts:Continuum.Deal:ContinuationDeal",
             "createArgument": {
               "dealId": "M1"
@@ -99,10 +74,10 @@
       }
     ]
   },
-  "1220f402250f95ff110dd582ae2aa0176248fb0eb2dd951542951609506e9e2b05a9": {
-    "updateId": "1220f402250f95ff110dd582ae2aa0176248fb0eb2dd951542951609506e9e2b05a9",
-    "commandId": "mock-f402250f",
-    "offset": 5,
+  "1220e0b47d70edda15ea6819fda7a4dd7247c015135202ddde9e2ffcecff3f47c6c1": {
+    "updateId": "1220e0b47d70edda15ea6819fda7a4dd7247c015135202ddde9e2ffcecff3f47c6c1",
+    "commandId": "mock-e0b47d70",
+    "offset": 4,
     "recordTime": "2026-07-15T09:00:00Z",
     "effectiveAt": "2026-07-15T09:00:00Z",
     "synchronizerId": "global-domain::1220mock",
@@ -110,7 +85,7 @@
       {
         "CreatedTreeEvent": {
           "value": {
-            "contractId": "12206293936b3c12c93362438936790a2b0511b10516b3aca97dcd89df5be5df7796",
+            "contractId": "12203d91c04ee27ff0b5a571d0a9bdf382397c9be50eb2f10309cddc75f5c55736a1",
             "templateId": "#continuum-contracts:Continuum.Deal:ContinuationDeal",
             "createArgument": {
               "dealId": "M1"
@@ -124,9 +99,34 @@
       }
     ]
   },
-  "12207b1a982146e50382e35a0c235bd82f286bcf7a7ff89c4f0f4690bb1a6869dcff": {
-    "updateId": "12207b1a982146e50382e35a0c235bd82f286bcf7a7ff89c4f0f4690bb1a6869dcff",
-    "commandId": "mock-7b1a9821",
+  "12206174a99ee7a036327d66c04fd77b0bcffbcd484205af90501c2da3b679380efb": {
+    "updateId": "12206174a99ee7a036327d66c04fd77b0bcffbcd484205af90501c2da3b679380efb",
+    "commandId": "mock-6174a99e",
+    "offset": 5,
+    "recordTime": "2026-07-15T09:00:00Z",
+    "effectiveAt": "2026-07-15T09:00:00Z",
+    "synchronizerId": "global-domain::1220mock",
+    "events": [
+      {
+        "CreatedTreeEvent": {
+          "value": {
+            "contractId": "12209dc414664f2134854ccb65db2cfbecd53eac920ccdd51bd7baf8fe91915b1b63",
+            "templateId": "#continuum-contracts:Continuum.Deal:ContinuationDeal",
+            "createArgument": {
+              "dealId": "M1"
+            },
+            "signatories": [
+              "continuum-buyerB-mock::12207dba68cc1122592eeeed453184f6fa2e2dc380cc52ded44770b1c1328a789836"
+            ],
+            "observers": []
+          }
+        }
+      }
+    ]
+  },
+  "122046fbf04fcd2ffdee72dd74b25984ad593b0890a034333a02c3c7a6a03a79d7d2": {
+    "updateId": "122046fbf04fcd2ffdee72dd74b25984ad593b0890a034333a02c3c7a6a03a79d7d2",
+    "commandId": "mock-46fbf04f",
     "offset": 6,
     "recordTime": "2026-07-15T09:00:00Z",
     "effectiveAt": "2026-07-15T09:00:00Z",
@@ -135,7 +135,232 @@
       {
         "CreatedTreeEvent": {
           "value": {
-            "contractId": "1220eefa9ee01519fe6877a1e323f5fae98c7e7367ecb628a4ed05e3bcd70e02238d",
+            "contractId": "1220342a49983b41e61d6ea0f09f970dd279253b3fbbc680f8e17d2e482ea8f6ac43",
+            "templateId": "#continuum-contracts:Continuum.Deal:ContinuationDeal",
+            "createArgument": {
+              "dealId": "M1"
+            },
+            "signatories": [
+              "continuum-buyerC-mock::1220e842f5230c193c236173160bec03da8f034bf4f4ead458f5e816104edfbbec7c"
+            ],
+            "observers": []
+          }
+        }
+      }
+    ]
+  },
+  "122062a011d0e5314013b577a22b59d17cf2b1c246d0d7926e8844ab956d68a96536": {
+    "updateId": "122062a011d0e5314013b577a22b59d17cf2b1c246d0d7926e8844ab956d68a96536",
+    "commandId": "mock-62a011d0",
+    "offset": 7,
+    "recordTime": "2026-07-15T09:00:00Z",
+    "effectiveAt": "2026-07-15T09:00:00Z",
+    "synchronizerId": "global-domain::1220mock",
+    "events": [
+      {
+        "CreatedTreeEvent": {
+          "value": {
+            "contractId": "122035218b5b1102e29269a494d11814b63b2dc89b3f5bb9476d96a8567b335a298e",
+            "templateId": "#continuum-contracts:Continuum.Deal:ContinuationDeal",
+            "createArgument": {
+              "dealId": "M1"
+            },
+            "signatories": [
+              "continuum-gp-mock::1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e"
+            ],
+            "observers": []
+          }
+        }
+      }
+    ]
+  },
+  "12201f43148fe3997c1c61dd459f0445ad20bf856fef1641dcc07e0aaef6b4b73824": {
+    "updateId": "12201f43148fe3997c1c61dd459f0445ad20bf856fef1641dcc07e0aaef6b4b73824",
+    "commandId": "mock-1f43148f",
+    "offset": 8,
+    "recordTime": "2026-07-15T09:00:00Z",
+    "effectiveAt": "2026-07-15T09:00:00Z",
+    "synchronizerId": "global-domain::1220mock",
+    "events": [
+      {
+        "CreatedTreeEvent": {
+          "value": {
+            "contractId": "122083ebc9e55a3da21e34df3d6aad9a14080edea69b8435c81124b07ac90b86914b",
+            "templateId": "#continuum-contracts:Continuum.Deal:ContinuationDeal",
+            "createArgument": {
+              "dealId": "M1"
+            },
+            "signatories": [
+              "continuum-lpac-mock::12207264af1f23c82a6edd0f8ff3c3663f4b4fead990465bfa1920fa3fc77fe445ea"
+            ],
+            "observers": []
+          }
+        }
+      }
+    ]
+  },
+  "12202a43d063fe0fc07418da1e03a4ee2166961af57ebd1ff972ced497fad415fa53": {
+    "updateId": "12202a43d063fe0fc07418da1e03a4ee2166961af57ebd1ff972ced497fad415fa53",
+    "commandId": "mock-2a43d063",
+    "offset": 9,
+    "recordTime": "2026-07-15T09:00:00Z",
+    "effectiveAt": "2026-07-15T09:00:00Z",
+    "synchronizerId": "global-domain::1220mock",
+    "events": [
+      {
+        "CreatedTreeEvent": {
+          "value": {
+            "contractId": "1220857323fd9d9684eb782611986ff57e7fab1773afc91df168bf02ffe6e764266c",
+            "templateId": "#continuum-contracts:Continuum.Deal:ContinuationDeal",
+            "createArgument": {
+              "dealId": "M1"
+            },
+            "signatories": [
+              "continuum-buyer-mock::1220b982c704c853a6497721ad46bd15bbb68bb46123603e380b1ffe26ccd3d5abd8"
+            ],
+            "observers": []
+          }
+        }
+      }
+    ]
+  },
+  "12201bce398826a5d355d7f990edf721f4f488a84dd097fe5442aa54fa70db8c8be4": {
+    "updateId": "12201bce398826a5d355d7f990edf721f4f488a84dd097fe5442aa54fa70db8c8be4",
+    "commandId": "mock-1bce3988",
+    "offset": 10,
+    "recordTime": "2026-07-15T09:00:00Z",
+    "effectiveAt": "2026-07-15T09:00:00Z",
+    "synchronizerId": "global-domain::1220mock",
+    "events": [
+      {
+        "CreatedTreeEvent": {
+          "value": {
+            "contractId": "1220e0ae93ef9a7df45a8837a7e858b41b1dbb3d3fcf2cdda7b754e4105df4c29b35",
+            "templateId": "#continuum-contracts:Continuum.Deal:ContinuationDeal",
+            "createArgument": {
+              "dealId": "M1"
+            },
+            "signatories": [
+              "continuum-buyerB-mock::12207dba68cc1122592eeeed453184f6fa2e2dc380cc52ded44770b1c1328a789836"
+            ],
+            "observers": []
+          }
+        }
+      }
+    ]
+  },
+  "122068d32656c1589920344d7a22fbc41dc93dfc5f5908d4def096edef4e48243ddb": {
+    "updateId": "122068d32656c1589920344d7a22fbc41dc93dfc5f5908d4def096edef4e48243ddb",
+    "commandId": "mock-68d32656",
+    "offset": 11,
+    "recordTime": "2026-07-15T09:00:00Z",
+    "effectiveAt": "2026-07-15T09:00:00Z",
+    "synchronizerId": "global-domain::1220mock",
+    "events": [
+      {
+        "CreatedTreeEvent": {
+          "value": {
+            "contractId": "1220525df61e9de14bc00d4f94fa3b06e296450dcef34e51e64260767b6dd3e8f658",
+            "templateId": "#continuum-contracts:Continuum.Deal:ContinuationDeal",
+            "createArgument": {
+              "dealId": "M1"
+            },
+            "signatories": [
+              "continuum-buyerC-mock::1220e842f5230c193c236173160bec03da8f034bf4f4ead458f5e816104edfbbec7c"
+            ],
+            "observers": []
+          }
+        }
+      }
+    ]
+  },
+  "12204aec765276591d65f40f586882b8617535b8a8383b56c14f3dfd2d6ebd0614c9": {
+    "updateId": "12204aec765276591d65f40f586882b8617535b8a8383b56c14f3dfd2d6ebd0614c9",
+    "commandId": "mock-4aec7652",
+    "offset": 12,
+    "recordTime": "2026-07-15T09:00:00Z",
+    "effectiveAt": "2026-07-15T09:00:00Z",
+    "synchronizerId": "global-domain::1220mock",
+    "events": [
+      {
+        "CreatedTreeEvent": {
+          "value": {
+            "contractId": "1220c7f51c4857f88db7d934bbcf324e7ef058cce61f38da563a5d50624f5df43b21",
+            "templateId": "#continuum-contracts:Continuum.Deal:ContinuationDeal",
+            "createArgument": {
+              "dealId": "M1"
+            },
+            "signatories": [
+              "continuum-gp-mock::1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e"
+            ],
+            "observers": []
+          }
+        }
+      }
+    ]
+  },
+  "1220ca9a37399debf0e8c6d90696b7d7125ea59d6dc21b76d90bb5f9120b64ea6c8b": {
+    "updateId": "1220ca9a37399debf0e8c6d90696b7d7125ea59d6dc21b76d90bb5f9120b64ea6c8b",
+    "commandId": "mock-ca9a3739",
+    "offset": 13,
+    "recordTime": "2026-07-15T09:00:00Z",
+    "effectiveAt": "2026-07-15T09:00:00Z",
+    "synchronizerId": "global-domain::1220mock",
+    "events": [
+      {
+        "CreatedTreeEvent": {
+          "value": {
+            "contractId": "1220e8f513ecdda002384d7ec5cb9a67396cccf4f4e4ba6e1c5aaaf3bf73d50c97c3",
+            "templateId": "#continuum-contracts:Continuum.Deal:ContinuationDeal",
+            "createArgument": {
+              "dealId": "M1"
+            },
+            "signatories": [
+              "continuum-gp-mock::1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e"
+            ],
+            "observers": []
+          }
+        }
+      }
+    ]
+  },
+  "122088e52826b32428ee0dda42536a136c7bccbf1f5f6d6a0ee3801fe6210a166011": {
+    "updateId": "122088e52826b32428ee0dda42536a136c7bccbf1f5f6d6a0ee3801fe6210a166011",
+    "commandId": "mock-88e52826",
+    "offset": 14,
+    "recordTime": "2026-07-15T09:00:00Z",
+    "effectiveAt": "2026-07-15T09:00:00Z",
+    "synchronizerId": "global-domain::1220mock",
+    "events": [
+      {
+        "CreatedTreeEvent": {
+          "value": {
+            "contractId": "12203686756bdb1399b63f2ec4bf46ec59638189fb751fb86e005bc5ff30cf62fe91",
+            "templateId": "#continuum-contracts:Continuum.Deal:ContinuationDeal",
+            "createArgument": {
+              "dealId": "M1"
+            },
+            "signatories": [
+              "continuum-lpac-mock::12207264af1f23c82a6edd0f8ff3c3663f4b4fead990465bfa1920fa3fc77fe445ea"
+            ],
+            "observers": []
+          }
+        }
+      }
+    ]
+  },
+  "12206fa807d27fc917e0c8eadee8d2c128ff8c5618bc46541aa7069a993a3a57716a": {
+    "updateId": "12206fa807d27fc917e0c8eadee8d2c128ff8c5618bc46541aa7069a993a3a57716a",
+    "commandId": "mock-6fa807d2",
+    "offset": 15,
+    "recordTime": "2026-07-15T09:00:00Z",
+    "effectiveAt": "2026-07-15T09:00:00Z",
+    "synchronizerId": "global-domain::1220mock",
+    "events": [
+      {
+        "CreatedTreeEvent": {
+          "value": {
+            "contractId": "122031e05143a1e86dcb6b32806617e3bd8eb6aa3e71282faf604b5456390d81c251",
             "templateId": "#continuum-contracts:Continuum.Deal:ContinuationDeal",
             "createArgument": {
               "dealId": "M1"
@@ -149,10 +374,10 @@
       }
     ]
   },
-  "1220a1c6ee6a4fa904d071502be284f7b63b50ef1973cea8f43c79e007015158694e": {
-    "updateId": "1220a1c6ee6a4fa904d071502be284f7b63b50ef1973cea8f43c79e007015158694e",
-    "commandId": "mock-a1c6ee6a",
-    "offset": 7,
+  "122036c57ec9e04ed639b3f1f1111039feaed9fd615218f76b60cdbcff16ad5970de": {
+    "updateId": "122036c57ec9e04ed639b3f1f1111039feaed9fd615218f76b60cdbcff16ad5970de",
+    "commandId": "mock-36c57ec9",
+    "offset": 16,
     "recordTime": "2026-07-15T09:00:00Z",
     "effectiveAt": "2026-07-15T09:00:00Z",
     "synchronizerId": "global-domain::1220mock",
@@ -160,7 +385,7 @@
       {
         "CreatedTreeEvent": {
           "value": {
-            "contractId": "1220162ef0bb253b617c2d1baa89d155f0c35c94ac1070125a63cc47c727f8300862",
+            "contractId": "1220ee3b2335f590e438fd8d53bc716eac61ca77c0ddf381a9459d299a568f2e9746",
             "templateId": "#continuum-contracts:Continuum.Deal:ContinuationDeal",
             "createArgument": {
               "dealId": "M1"
@@ -174,10 +399,10 @@
       }
     ]
   },
-  "1220ab1b1e250e91d99d0d81121d9080d1471536f5ff3f9d3b48266426c43de95799": {
-    "updateId": "1220ab1b1e250e91d99d0d81121d9080d1471536f5ff3f9d3b48266426c43de95799",
-    "commandId": "mock-ab1b1e25",
-    "offset": 8,
+  "122064add2ca9fcc741c61bda7385b2d2ebc58b486f22a7d4c395433c54ecf54288e": {
+    "updateId": "122064add2ca9fcc741c61bda7385b2d2ebc58b486f22a7d4c395433c54ecf54288e",
+    "commandId": "mock-64add2ca",
+    "offset": 17,
     "recordTime": "2026-07-15T09:00:00Z",
     "effectiveAt": "2026-07-15T09:00:00Z",
     "synchronizerId": "global-domain::1220mock",
@@ -185,7 +410,7 @@
       {
         "CreatedTreeEvent": {
           "value": {
-            "contractId": "12209998f9b89b37a4ab58a98703a08120c4823843c2db4bd2ee6624d6a5a55c1860",
+            "contractId": "1220178c9e1c18ed9cf40554ff26ad3d88183f12b9b2f5726468451523a06a5bb391",
             "templateId": "#continuum-contracts:Continuum.Deal:ContinuationDeal",
             "createArgument": {
               "dealId": "M1"
@@ -199,10 +424,10 @@
       }
     ]
   },
-  "1220f2f1c8114e1d354673bde9f0cddbff177794265cf59cea6b5222e02d67e825b9": {
-    "updateId": "1220f2f1c8114e1d354673bde9f0cddbff177794265cf59cea6b5222e02d67e825b9",
-    "commandId": "mock-f2f1c811",
-    "offset": 9,
+  "1220ed65439a5b73fb92fc05954c74aa929a01fb22de78731fac828ddcc8daba41ad": {
+    "updateId": "1220ed65439a5b73fb92fc05954c74aa929a01fb22de78731fac828ddcc8daba41ad",
+    "commandId": "mock-ed65439a",
+    "offset": 18,
     "recordTime": "2026-07-15T09:00:00Z",
     "effectiveAt": "2026-07-15T09:00:00Z",
     "synchronizerId": "global-domain::1220mock",
@@ -210,7 +435,7 @@
       {
         "CreatedTreeEvent": {
           "value": {
-            "contractId": "1220f8459949ca5bed67af1a49f310c95f8b422a3d001d15349d02ea947b32f110a7",
+            "contractId": "12208fcaf9691ad26068e06e639cc5eebbff6f39b890b289997aeb8659648f7328a9",
             "templateId": "#continuum-contracts:Continuum.Deal:ContinuationDeal",
             "createArgument": {
               "dealId": "M1"
