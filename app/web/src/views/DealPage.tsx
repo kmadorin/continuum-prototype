@@ -57,10 +57,11 @@ export const EXPECTED_LPS = 2;
  * only the GP ever sees one — every other seat degrades to "not done" here, which
  * prefix closure below papers over once Close actually happens).
  *
- * Because per-seat visibility differs (ValuationReport: gp/lpac only; ElectionFiled:
- * gp only; IssuanceBasis: gp only, no observers at all), a seat can easily be unable
- * to observe the very fact that would mark an EARLIER stage done even though the deal
- * has demonstrably moved past it. We fix that with monotone prefix closure over
+ * Because per-seat visibility differs (ValuationReport: signatory `agent`/valuer,
+ * observers gp + optional lpac — buyer/LP seats never see it; ElectionFiled: gp only;
+ * IssuanceBasis: gp only, no observers at all), a seat can easily be unable to observe
+ * the very fact that would mark an EARLIER stage done even though the deal has
+ * demonstrably moved past it. We fix that with monotone prefix closure over
  * Valuation..Close (indices 1..5): a stage counts as done if its own evidence is true
  * OR any LATER stage's evidence is true — the process cannot be in Electing without a
  * clearing price having existed, so a buyer/LP seat that never saw the ValuationReport
@@ -70,7 +71,8 @@ export const EXPECTED_LPS = 2;
  * the LPAC blesses the PROCESS in parallel with (not strictly before) the substance —
  * the valuer can anchor a valuation before consent is recorded — so consent is not a
  * pipeline antecedent the way Valuation → Auction → Elections → Issuance → Close are.
- * `done[0]` is exactly `consented || closed`.
+ * `done[0]` is `consented || closed` — `closed` is OR'd in directly (not via the
+ * transitive closure loop) because a settled deal must never render an active stage.
  *
  * The `stage === 'Electing'` guard on the Elections evidence matters because
  * `ElectionFiled` creation is not ledger-gated on the deal stage: without the guard a
@@ -102,6 +104,7 @@ export function deriveStages(
   // is excluded per the comment above.
   const done = evidence.slice();
   for (let i = 4; i >= 1; i--) done[i] = done[i] || done[i + 1];
+  done[0] = evidence[0] || closed;
 
   const firstOpen = done.findIndex((d) => !d);
   return STAGE_LABELS.map((label, i) => ({

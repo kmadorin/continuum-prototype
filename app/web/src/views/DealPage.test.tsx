@@ -2,7 +2,7 @@
 // stepper stages, and the shared page renders its fund header, KPI row, and tabs for
 // a signed-in role with empty ACS reads (the pristine "no deal yet" state).
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, cleanup, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, waitFor, within } from '@testing-library/react';
 import type { ActiveContract } from '../../../ledger-client/src/types';
 import { SessionProvider } from '../state/WalletSession';
 import { reads } from '../lib/useLedger';
@@ -66,6 +66,8 @@ describe('deriveStages', () => {
       deriveStages(deal({ cv: 'x', stage: 'Electing', clearingPrice: '0.96' }), false, true, 1),
     );
     expect(s.Elections).toBe('active');
+    // Also exercise the closure at this threshold, not just the >= EXPECTED_LPS guard.
+    expect(s.Valuation).toBe('done');
   });
 
   it('electing, both filed, IssuanceBasis anchored → Issuance done, Close active', () => {
@@ -77,13 +79,22 @@ describe('deriveStages', () => {
   });
 
   it('blind seat (no ValuationReport it can observe) still shows Valuation done once the process moved past it', () => {
-    // A buyer/LP seat never observes a ValuationReport (gp/lpac-only observers), so
-    // hasValuation is false here — but the deal is Electing with a clearing price, which
-    // is only possible if the valuation happened. Prefix closure covers the blind spot.
+    // A buyer/LP seat never observes a ValuationReport (signatory agent/valuer, observers
+    // gp + optional lpac), so hasValuation is false here — but the deal is Electing with a
+    // clearing price, which is only possible if the valuation happened. Prefix closure
+    // covers the blind spot.
     const s = stateOf(
       deriveStages(deal({ cv: 'x', stage: 'Electing', clearingPrice: '0.96' }), false, false, 2),
     );
     expect(s.Valuation).toBe('done');
+  });
+
+  it('receipt present but stage not yet Closed (in-flight projection) → every stage done, no active stage', () => {
+    // Close is one atomic transaction; a read landing between the receipt being created and
+    // the deal's stage field flipping must never show an earlier stage (e.g. LPAC Consent)
+    // as active — `closed` is OR'd into done[0] directly, not just via the 1..5 closure.
+    const s = stateOf(deriveStages(deal({ cv: 'x', stage: 'Electing', clearingPrice: '0.96' }), true, true, 2));
+    expect(Object.values(s).every((v) => v === 'done')).toBe(true);
   });
 });
 
@@ -178,9 +189,14 @@ describe('DealPage oversight — counts what it cannot read', () => {
       </SessionProvider>,
     );
     await screen.findByText('2 of 2 responded');
-    const electionsLi = screen.getAllByText('Elections')[0].closest('li');
+    // "Elections" and "Issuance" also label KPI tiles, so scope the query to the stepper
+    // itself rather than relying on DOM order between the header stepper and the KPI row.
+    // Shell renders headSide twice (desktop sidebar + mobile position, one CSS-hidden), so
+    // there are two lifecycle-stepper nodes in the DOM — both carry identical stage states.
+    const stepper = within(screen.getAllByTestId('lifecycle-stepper')[0]);
+    const electionsLi = stepper.getByText('Elections').closest('li');
     expect(electionsLi?.getAttribute('data-testid')).toBe('lc-step-done');
-    const issuanceLi = screen.getAllByText('Issuance')[0].closest('li');
+    const issuanceLi = stepper.getByText('Issuance').closest('li');
     expect(issuanceLi?.getAttribute('aria-current')).toBe('step');
   });
 
