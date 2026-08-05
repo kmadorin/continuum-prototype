@@ -1,36 +1,50 @@
 // Advisor / Organizer (role `gp`) — runs the deal. Every write is signed by the
-// GP's custodian (POST /action — the backend signs with the GP party's key). Two sections:
+// GP's custodian (POST /action — the backend signs with the GP party's key). Sections:
 //
-//  1. Closing room  — the deal lifecycle: create ContinuationDeal, SetClearing,
-//     OpenElections. (RecordConsent is lpac-controlled in 1.1.0, so it lives in
-//     the LPAC tab; OpenElections is gated on the deal being Consented there.)
+//  1. Closing room  — create the ContinuationDeal (at Setup) and open it to every seat.
 //
-//  2. Settlement    — the GP-signable backstage that feeds the atomic Close,
+//  2. Auction       — the sealed-bid process that DERIVES the price: OpenBidding
+//     (deadline + minBids fixed before any bid exists), CloseBidding after the
+//     deadline, then — once the LPAC attests the book and every finalist reveals —
+//     SelectLead reads the clearing price OFF the winning bid and ApplyAuctionResult
+//     carries it onto the deal. There is deliberately NO price input on this screen:
+//     SetClearing is gone from the ledger, and the GP can no longer type a number.
+//
+//  3. Settlement    — the GP-signable backstage that feeds the atomic Close,
 //     ported step-for-step from app/scripts/close-wallets.ts: create the registry
-//     factory, auction certificate, purchase agreement, mint + allocate the two
+//     factory, purchase agreement (priced off the CERTIFICATE), mint + allocate the
 //     legs, assemble the IssuanceBasis, propose the exec-delegations, offer the
 //     old-fund interest — then fire Close, reading every required contract id
-//     from the GP's own ACS.
+//     from the GP's own ACS. (The auction certificate is no longer creatable by a
+//     bare command — it is signatory gp+lpac and only SelectLead can mint it.)
 //
 // The counterparty ACCEPT steps (buyer/LP EDP_Accept, LP OFI_Accept, LP
 // DealParticipation) are signed in those roles' OWN tabs — a single browser tab
 // can only sign as one party. So a one-tab Close will surface exactly which
 // cross-party contracts are still missing; the coordinated live 5-party close is
 // Task 9. Nothing here is faked: each button is a real, party-signed command.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ActiveContract, JsCommand } from '../../../ledger-client/src/types';
 import { useLedger, T, R, counter, DEAL_ID, DEMO, shortParty } from '../lib/useLedger';
+import { openBidding, closeBidding, selectLead, applyAuctionResult } from '../lib/ops';
 import { useInspector } from '../state/Inspector';
 import { truncHash } from '../lib/docs';
 import IssueUnitsGate, { type GateCheck } from '../components/IssueUnitsGate';
-import SliderField from '../components/SliderField';
+import { HashChip } from '../components/DocVerify';
 import { Card, StageHead, fmtM, fmtPct } from './shared';
 import { ErrNote, pick, useAction, useRefresh } from './parts';
 
 // `embedded` lets the shared Deal Page mount only the cards for a given tab (and
 // hides the standalone StageHead + deal-summary chrome the page already supplies).
 // Absent → the full standalone workspace (used by the persona smoke tests).
-export type AdvisorSection = 'clearing' | 'elections' | 'ceremony' | 'settlement' | 'close';
+export type AdvisorSection = 'room' | 'auction' | 'elections' | 'ceremony' | 'settlement' | 'close';
+
+// The bid window the GP commits to at OpenBidding. Long enough for two human seats
+// to file plus the backend to seed buyerC's bid; CloseBidding is ledger-gated on the
+// deadline having PASSED, and a window that closes with fewer than minBids markers
+// bricks the epoch (OpenBidding cannot re-run from Bidding) — reset if that happens.
+const REVEAL_WINDOW_MS = 10 * 60_000;
+const BID_WINDOW_MS = 120_000;
 
 /** Elections card copy per lifecycle phase — see `electionPhase` below. */
 const ELECTIONS = {
@@ -46,8 +60,9 @@ const ELECTIONS = {
     label: 'Open elections',
     hint: (
       <>
-        Needs the clearing price set and the deal at <span className="mono">Consented</span> — the LPAC records
-        consent from its Approval queue.
+        Needs the auction complete (the clearing price is derived from the winning bid) and the deal at{' '}
+        <span className="mono">Consented</span> — the LPAC records consent from its Approval queue once the
+        lead is selected.
       </>
     ),
   },
@@ -61,7 +76,18 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
   const { busy, err, note, run } = useAction();
   const [deal, setDeal] = useState<ActiveContract | null>(null);
   const [have, setHave] = useState<Record<string, boolean>>({});
-  const [price, setPrice] = useState<string>(DEMO.clearingPct);
+  // Auction state — all read from the GP's own ACS. The GP sees markers and (post-
+  // reveal) RevealedBids; it NEVER sees a SealedBid, and nothing here lets it type a price.
+  const [sol, setSol] = useState<ActiveContract | null>(null);
+  const [markers, setMarkers] = useState<ActiveContract[]>([]);
+  const [bookProp, setBookProp] = useState<ActiveContract | null>(null);
+  const [sealedBook, setSealedBook] = useState<ActiveContract | null>(null);
+  const [attested, setAttested] = useState<ActiveContract | null>(null);
+  const [revealed, setRevealed] = useState<ActiveContract[]>([]);
+  const [cert, setCert] = useState<ActiveContract | null>(null);
+  const [leadCid, setLeadCid] = useState<string | null>(null);
+  const [justification, setJustification] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
   // Allocation leg ids are epoch-scoped: a RegistryAllocation carries no dealId, and its
   // legId ('unit-buyer') is what the ceremony gating + the Close pairing match on. Without the
   // dealId suffix a PRIOR epoch's allocations (which used the old rotated instrument id) satisfy
@@ -81,36 +107,41 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
   // Read the GP's own ACS: the deal + presence of each settlement antecedent so
   // the stepper reflects real on-ledger state, not local flags.
   const refresh = async (alive: () => boolean = () => true) => {
+    // Scope every read to the CURRENT epoch's deal: the backend rotates the join keys
+    // on reset, so an unscoped read surfaces a prior run's contracts.
+    //
+    // `dealId` is the join key EVERYTHING binds on — the auction family and the whole
+    // antecedent DAG alike. Two exceptions, both deliberate: ContinuationDeal itself is
+    // found by its display name `cv`, and the post-close FairnessDisclosure /
+    // SettlementReceipt carry `cv` rather than `dealId` (Deal.daml:125,128) because
+    // they are display artifacts.
     const forDeal = (c: ActiveContract) => c.args.dealId === DEAL_ID;
-    const [d, factory, cert, psa, basis, allocs, valuation, opinion, consent, interestOffer, receiptC, delegProps, delegs, accParts] =
-      await Promise.all([
-        L.myAcs(R.deal),
-        L.myAcs(R.factory),
-        L.myAcs(R.cert),
-        L.myAcs(R.psa),
-        L.myAcs(R.basis),
-        L.myAcs(R.alloc),
-        L.myAcs(R.valuation),
-        L.myAcs(R.opinion),
-        L.myAcs(R.consent),
-        L.myAcs(R.interestOffer),
-        L.myAcs(R.receipt),
-        // These three were never read, so five ceremony rows were hardcoded done={false}: the
-        // GP could not tell a signed step from an unsigned one and re-clicking duplicated the
-        // contract. A proposal counts as done once EITHER the proposal or the accepted
-        // delegation exists (EDP_Accept consumes the proposal).
-        L.myAcs(R.execDelegProp),
-        L.myAcs(R.execDeleg),
-        L.myAcs(R.accPart),
-      ]);
+    const [d, factory, certC0, psa, basis, allocs, valuation, opinion, consent, interestOffer, receiptC, delegProps, delegs, accParts, solC, markerC, bookPropC, sealedBookC, attestC, revealedC] =
+      // ONE ACS fetch, split by template. `myAcs` sends a wildcard query and narrows
+      // client-side (ledger-client/src/client.ts:38-47), so asking per template would pull
+      // this party's whole projection once per entry — 20 identical payloads a tick.
+      //
+      // execDelegProp/execDeleg/accPart are here because they were once missing, which left
+      // five ceremony rows hardcoded done={false}: the GP could not tell a signed step from
+      // an unsigned one, and re-clicking duplicated the contract. A proposal counts as done
+      // once EITHER it or the accepted delegation exists (EDP_Accept consumes the proposal).
+      await L.myAcsMany([R.deal, R.factory, R.cert, R.psa, R.basis, R.alloc, R.valuation, R.opinion, R.consent, R.interestOffer, R.receipt, R.execDelegProp, R.execDeleg, R.accPart, R.solicitation, R.bidFiled, R.bookProposal, R.sealedBook, R.bookAttestation, R.revealedBid]);
     if (!alive()) return;
     setDeal(pick(d, (c) => c.args.cv === DEMO.cv));
+    setSol(pick(solC, forDeal));
+    setMarkers(markerC.filter(forDeal));
+    setBookProp(pick(bookPropC, forDeal));
+    setSealedBook(pick(sealedBookC, forDeal));
+    setAttested(pick(attestC, forDeal));
+    setRevealed(revealedC.filter(forDeal));
     const legId = (c: ActiveContract) => (c.args.spec as { transferLegId?: string })?.transferLegId;
     const proposedOrAccepted = (party: string) =>
       !!pick(delegProps, (c) => c.args.party === party) || !!pick(delegs, (c) => c.args.party === party);
     const valC = pick(valuation, forDeal);
     const opC = pick(opinion, forDeal);
-    const certC = pick(cert, forDeal);
+    // The certificate is minted by SelectLead with dealId = cv (inherited from the book).
+    const certC = pick(certC0, forDeal);
+    setCert(certC);
     const consC = pick(consent, forDeal);
     const psaC = pick(psa, forDeal);
     const basisC = pick(basis, forDeal);
@@ -151,6 +182,14 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
   };
   useRefresh(refresh, [L.me]);
 
+  // 1s ticker while the bid window is open, so the countdown and the Close-bidding
+  // gate track the deadline between the 5s ACS polls.
+  useEffect(() => {
+    if (!sol || bookProp || sealedBook || cert) return;
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [sol, bookProp, sealedBook, cert]);
+
   const stage = (deal?.args.stage as string) ?? null;
   /** A settled deal is terminal — Daml rejects these choices, so the UI must not offer them. */
   const settled = stage === 'Closed' || !!receipt;
@@ -183,9 +222,13 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
                 oldFund: L.me,
                 lpac: counter.lpac,
                 regulator: counter.lpac,
-                room: [counter.buyer, counter.lpExiting, counter.lpRolling],
+                // Both signable finalists are in the room (buyerB's outcome card needs
+                // the deal's derived price). buyerC is backend-held: it observes the
+                // Solicitation as a finalist, which is all its headless bid needs.
+                room: [counter.buyer, counter.buyerB, counter.lpExiting, counter.lpRolling],
                 fund: DEMO.fund,
                 cv: DEMO.cv,
+                dealId: DEAL_ID,
                 asset: DEMO.asset,
                 refNav: DEMO.refNav,
                 electionDeadline: DEMO.electionDeadline,
@@ -227,9 +270,92 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
       return ok;
     });
 
-  const setClearing = () => exerciseDeal('price', 'SetClearing', { p: price }, 'Clearing price set and disclosed to the room.');
   const openElections = () =>
     exerciseDeal('elect', 'OpenElections', {}, 'Elections open — LPs can now file their roll/sell decisions.');
+
+  // ── the auction (no price input anywhere below — the ledger has no such choice) ──
+  const openBiddingWindow = () =>
+    run('openBidding', async () => {
+      // The competition commitment (deadline + minBids) is fixed BEFORE any bid exists.
+      const bidDeadline = new Date(Date.now() + BID_WINDOW_MS).toISOString();
+      await L.submit(
+        [
+          openBidding(await currentDealCid(), {
+            // A finalist that seals a bid and then goes silent would otherwise strand
+            // the book; after this the GP can exclude it, but ONLY by handing in its
+            // unconsumed invite -- a revealed bid has none, so a live price is safe.
+            revealDeadline: new Date(Date.now() + BID_WINDOW_MS + REVEAL_WINDOW_MS).toISOString(),
+            bidDeadline,
+            finalists: [counter.buyer, counter.buyerB, counter.buyerC],
+            minBids: 3,
+          }),
+        ],
+        R.solicitation,
+        (c) => c.args.dealId === DEAL_ID,
+      );
+      await refresh();
+      return 'Bidding open — 3 finalists invited, minimum book of 3, deadline committed on-ledger.';
+    });
+
+  const closeBiddingWindow = () =>
+    run('closeBidding', async () => {
+      if (!sol) throw new Error('No open solicitation.');
+      await L.submit(
+        [closeBidding(sol.contractId, markers.map((m) => m.contractId))],
+        R.bookProposal,
+        (c) => c.args.dealId === DEAL_ID,
+      );
+      await refresh();
+      return 'Bidding closed — sealed roster proposed to the LPAC for attestation.';
+    });
+
+  // Ranked book, highest first. Revealed to the GP only — the fields exist because
+  // every buyer exercised Reveal against its own invite.
+  const ranked = [...revealed].sort((a, b) => Number(b.args.pctOfNav) - Number(a.args.pctOfNav));
+  const rosterSize = ((attested?.args.sealedRoster as unknown[] | undefined) ?? []).length;
+  const topCid = ranked[0]?.contractId ?? null;
+  // Mirror the ledger rule in the UI so the officer is not bounced by a rejected
+  // command: a lead that is not the highest bid REQUIRES a justification (SelectLead
+  // asserts it; the certificate's `ensure` re-asserts it).
+  const leadNotHighest = leadCid != null && leadCid !== topCid;
+  const needJustification = leadNotHighest && justification.trim() === '';
+
+  const selectLeadAndDerive = () =>
+    run('selectLead', async () => {
+      if (!sealedBook) throw new Error('No attested sealed book.');
+      if (!leadCid) throw new Error('Nominate a lead first.');
+      if (needJustification) throw new Error('Selecting a lead below the best bid requires a justification.');
+      // Two submits: ApplyAuctionResult needs the certificate's contract id, which
+      // only exists once SelectLead commits — a single command list cannot forward-
+      // reference it. If the second submit fails, the "Apply result" retry below
+      // finishes the job off the durable certificate.
+      const res = await L.submit(
+        [
+          selectLead(sealedBook.contractId, {
+            revealedCids: ranked.map((r) => r.contractId),
+            leadCid,
+            justification: leadNotHighest ? justification.trim() : null,
+          }),
+        ],
+        R.cert,
+        (c) => c.args.dealId === DEAL_ID,
+      );
+      const certCid = res.contract?.contractId;
+      if (!certCid) throw new Error('Lead selected, but the certificate has not appeared yet — use "Apply result to deal" once it does.');
+      await L.submit([applyAuctionResult(await currentDealCid(), certCid)], R.deal);
+      await refresh();
+      return 'Lead selected — the clearing price was read off the winning bid and applied to the deal.';
+    });
+
+  // Recovery path: certificate exists but the deal never advanced (the second submit
+  // of selectLeadAndDerive failed, or another tab raced the deal cid).
+  const applyResult = () =>
+    run('applyResult', async () => {
+      if (!cert) throw new Error('No auction certificate.');
+      await L.submit([applyAuctionResult(await currentDealCid(), cert.contractId)], R.deal);
+      await refresh();
+      return 'Auction result applied — the deal now carries the derived clearing price.';
+    });
 
   // ── settlement helpers (all GP-signed) ──────────────────────────────────────
   const create = (templateId: string, createArguments: Record<string, unknown>): JsCommand[] => [
@@ -248,23 +374,34 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
       await L.submit(create(T.factory, { admin: L.me }), R.factory);
     });
 
-  const createCert = () =>
-    step('cert', 'Auction certificate signed.', async () => {
-      await L.submit(
-        create(
-          T.cert,
-          { gp: L.me, lpac: counter.lpac, dealId: DEAL_ID, clearingPct: DEMO.clearingPct, leadBuyer: counter.buyer, bidTabulationHash: DEMO.contentHash },
-        ),
-        R.cert,
+  // (createCert is GONE: the certificate is signatory gp+lpac and only
+  // SealedBook.SelectLead can mint it — a bare CreateCommand would just error.)
+
+  /**
+   * THIS deal's auction certificate, re-read at the moment of use. The certificate is
+   * the ONLY source of the clearing price downstream — reading DEMO.clearingPct here
+   * would re-open the exact typed-price leak the auction closed.
+   */
+  const requireCert = async (): Promise<ActiveContract> => {
+    const c = pick(await L.myAcs(R.cert), (x) => x.args.dealId === DEAL_ID);
+    if (!c)
+      throw new Error(
+        'No auction certificate — the clearing price is derived from the winning bid. Run the auction to lead selection first.',
       );
-    });
+    return c;
+  };
+
+  /** PurchaseAgreement `ensure price == roundDollar (clearingPct × refNav)` — derived, never typed. */
+  const priceAt = (clearingPct: string): string => `${Math.round(Number(clearingPct) * Number(DEMO.refNav))}.0`;
 
   const createPsa = () =>
-    step('psa', 'Purchase agreement signed.', async () => {
+    step('psa', 'Purchase agreement signed at the certificate price.', async () => {
+      const c = await requireCert();
+      const clearingPct = String(c.args.clearingPct);
       await L.submit(
         create(
           T.psa,
-          { oldFund: L.me, vehicle: L.me, dealId: DEAL_ID, price: DEMO.psaPrice, refNav: DEMO.refNav, clearingPct: DEMO.clearingPct, asOfDate: DEMO.closeDate },
+          { oldFund: L.me, vehicle: L.me, dealId: DEAL_ID, price: priceAt(clearingPct), refNav: DEMO.refNav, clearingPct, asOfDate: DEMO.closeDate },
         ),
         R.psa,
       );
@@ -324,13 +461,16 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
     step('basis', 'Issuance basis assembled from the antecedent DAG.', async () => {
       const cid = async (suffix: string, pred: (c: ActiveContract) => boolean) => {
         const c = pick(await L.myAcs(suffix), pred);
-        if (!c) throw new Error(`Missing antecedent (${suffix}). Have the valuer anchor the valuation, LPAC sign fairness + grant consent, and create the certificate + PSA first.`);
+        if (!c) throw new Error(`Missing antecedent (${suffix}). Have the valuer anchor the valuation, LPAC sign fairness + grant consent, and complete the auction + PSA first.`);
         return c.contractId;
       };
       const forDeal = (c: ActiveContract) => c.args.dealId === DEAL_ID;
+      // The certificate is the price authority; everything priced below derives from it.
+      const certC = await requireCert();
+      const clearingPct = String(certC.args.clearingPct);
       const vrCid = await cid(R.valuation, forDeal);
       const foCid = await cid(R.opinion, forDeal);
-      const acCid = await cid(R.cert, forDeal);
+      const acCid = certC.contractId;
       const lcCid = await cid(R.consent, forDeal);
       const psaCid = await cid(R.psa, forDeal);
       await L.submit(
@@ -340,8 +480,8 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
             gp: L.me,
             dealId: DEAL_ID,
             reconciledNav: DEMO.reconciledNav,
-            clearingPct: DEMO.clearingPct,
-            psaPrice: DEMO.psaPrice,
+            clearingPct,
+            psaPrice: priceAt(clearingPct),
             reconciliation: 'InRangeOfAll',
             valuationCids: [vrCid],
             fairnessCid: foCid,
@@ -447,7 +587,11 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
       key: 'auction',
       label: 'Auction certificate',
       ok: !!have.cert,
-      fact: `clearing ${facts.clearingPct != null ? Math.round(facts.clearingPct * 100) : Math.round(Number(DEMO.clearingPct) * 100)}% of NAV`,
+      // No DEMO fallback: the certificate is the only price there is.
+      fact:
+        facts.clearingPct != null
+          ? `clearing ${Math.round(facts.clearingPct * 100)}% of NAV — derived from the winning bid`
+          : 'pending — no lead selected yet',
     },
   ];
 
@@ -503,43 +647,191 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
             <dt>Stage</dt>
             <dd>{stage ?? <span className="chip pending">no deal yet</span>}</dd>
             <dt>Clearing price</dt>
-            <dd>{deal?.args.clearingPrice ? `${fmtPct(deal.args.clearingPrice)} of NAV` : <span className="chip sealed">sealed — not yet set</span>}</dd>
+            <dd>{deal?.args.clearingPrice ? `${fmtPct(deal.args.clearingPrice)} of NAV — derived` : <span className="chip sealed">pending — derived by the auction</span>}</dd>
             <dt>Reference NAV</dt>
             <dd>{deal ? fmtM(deal.args.refNav) : '—'}</dd>
           </dl>
         </Card>
       )}
 
-      {show('clearing') && (
-        <Card title="Set the clearing price">
+      {show('room') && (
+        <Card title="Closing room">
           <div className="stack g3">
             <div className="actions">
               <button className="btn primary" type="button" disabled={!!busy || !!deal} onClick={openRoom}>
-                {busy === 'open' ? 'Signing…' : 'Open closing room'}
+                {busy === 'open' ? 'Signing…' : deal ? 'Closing room open' : 'Open closing room'}
               </button>
             </div>
-            <div className="form-row">
-              <label htmlFor="price">Clearing price — % of NAV</label>
-              <SliderField
-                id="price"
-                min={0.8}
-                max={1}
-                step={0.005}
-                value={price}
-                onChange={setPrice}
-                disabled={!deal}
-                format={(n) => `${(n * 100).toFixed(1).replace(/\.0$/, '')}% of NAV`}
-                unit="% of NAV"
-                scale={100}
-                precision={1}
-              />
-            </div>
-            <div className="actions">
-              <button className="btn primary" type="button" disabled={!!busy || !deal || settled} onClick={setClearing}>
-                {busy === 'price' ? 'Signing…' : settled ? 'Price final — deal settled' : 'Set price & disclose to room'}
-              </button>
-            </div>
+            <p className="hint">
+              Creates the ContinuationDeal at <span className="mono">Setup</span> and opens it to every seat.
+              The price comes later — from the auction, not from you.
+            </p>
           </div>
+        </Card>
+      )}
+
+      {/* The auction. There is NO price input in this card, or anywhere on this seat:
+          the ledger retired SetClearing, and the clearing price exists only as a field
+          READ off the winning bid inside SelectLead. */}
+      {show('auction') && (
+        <Card title="Sealed-bid auction — the price is derived, not typed">
+          {cert ? (
+            <div className="stack g3">
+              <span className="chip ok">Auction certificate — signed gp + lpac</span>
+              <dl className="kv">
+                <dt>Clearing price</dt>
+                <dd>{fmtPct(cert.args.clearingPct)} of NAV — read off the winning bid</dd>
+                <dt>Lead</dt>
+                <dd className="mono">{shortParty(String(cert.args.leadBuyer))}</dd>
+                <dt>Bids</dt>
+                <dd>
+                  {Number(cert.args.bidCount)} sealed, spread {fmtPct(cert.args.bidLow)}–{fmtPct(cert.args.bidHigh)}
+                </dd>
+                {cert.args.justification != null && (
+                  <>
+                    <dt>Justification</dt>
+                    <dd>{String(cert.args.justification)}</dd>
+                  </>
+                )}
+                <dt>Bid tabulation</dt>
+                <dd>
+                  <HashChip hash={String(cert.args.bidTabulationHash)} />
+                </dd>
+              </dl>
+              {stage === 'Bidding' && (
+                <div className="actions">
+                  <button className="btn primary" type="button" disabled={!!busy} onClick={applyResult}>
+                    {busy === 'applyResult' ? 'Signing…' : 'Apply result to deal'}
+                  </button>
+                  <span className="hint">The certificate exists but the deal has not advanced — finish the apply.</span>
+                </div>
+              )}
+            </div>
+          ) : sealedBook && rosterSize > 0 && ranked.length >= rosterSize ? (
+            <div className="stack g3">
+              <p className="hint" style={{ marginTop: 0 }}>
+                All {rosterSize} bids revealed. Nominate the lead — its bid <b>becomes</b> the clearing price
+                for everyone. Picking below the best bid requires a justification, on the record.
+              </p>
+              <table className="data">
+                <thead>
+                  <tr>
+                    <th aria-label="Nominate" />
+                    <th>Bidder</th>
+                    <th>% of NAV</th>
+                    <th>Capacity</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {ranked.map((r, i) => (
+                    <tr key={r.contractId}>
+                      <td>
+                        <input
+                          type="radio"
+                          name="lead"
+                          aria-label={`Nominate ${shortParty(String(r.args.buyer))}`}
+                          checked={leadCid === r.contractId}
+                          onChange={() => setLeadCid(r.contractId)}
+                        />
+                      </td>
+                      <td className="nm mono">{shortParty(String(r.args.buyer))}{i === 0 ? ' · highest' : ''}</td>
+                      <td>{fmtPct(r.args.pctOfNav)}</td>
+                      <td>{fmtM(r.args.capacity)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {leadNotHighest && (
+                <div className="form-row">
+                  <label htmlFor="lead-just">Justification — required when the lead is not the highest bid</label>
+                  <textarea
+                    id="lead-just"
+                    className="input"
+                    rows={2}
+                    value={justification}
+                    onChange={(e) => setJustification(e.target.value)}
+                    placeholder="e.g. certainty of close — the top bid is conditional on financing"
+                  />
+                </div>
+              )}
+              <div className="actions">
+                <button
+                  className="btn primary"
+                  type="button"
+                  disabled={!!busy || !leadCid || needJustification}
+                  onClick={selectLeadAndDerive}
+                >
+                  {busy === 'selectLead' ? 'Signing…' : 'Select lead & derive price'}
+                </button>
+                {!leadCid && <span className="hint">Nominate a lead first.</span>}
+                {needJustification && <span className="hint">A below-best lead needs a justification — the ledger enforces it.</span>}
+              </div>
+            </div>
+          ) : sealedBook || attested ? (
+            <div className="stack g3">
+              <span className="chip sealed">Book sealed — awaiting reveals</span>
+              <p className="hint" style={{ margin: 0 }}>
+                {ranked.length} of {rosterSize || '?'} revealed. Each buyer unseals against its own invite —
+                you see a bid only once its buyer reveals it to you.
+              </p>
+            </div>
+          ) : bookProp ? (
+            <div className="stack g3">
+              <span className="chip pending">Awaiting LPAC attestation</span>
+              <p className="hint" style={{ margin: 0 }}>
+                The sealed roster is with the LPAC — it signs that the book is complete before any reveal.
+              </p>
+            </div>
+          ) : stage === 'Bidding' && sol ? (
+            (() => {
+              const deadline = Date.parse(String(sol.args.bidDeadline));
+              const passed = nowMs >= deadline;
+              const minBids = Number(sol.args.minBids);
+              const short = markers.length < minBids;
+              return (
+                <div className="stack g3">
+                  <p className="hint" style={{ marginTop: 0 }}>
+                    <b>{markers.length} of {minBids}</b> finalists filed — amounts blind to you. You committed
+                    to this window before seeing a single bid.
+                  </p>
+                  <div className="actions">
+                    <button
+                      className="btn primary"
+                      type="button"
+                      disabled={!!busy || !passed || short}
+                      onClick={closeBiddingWindow}
+                    >
+                      {busy === 'closeBidding' ? 'Signing…' : 'Close bidding'}
+                    </button>
+                    {!passed ? (
+                      <span className="hint">
+                        Window closes in {Math.max(0, Math.ceil((deadline - nowMs) / 1000))}s — the ledger
+                        rejects an early close.
+                      </span>
+                    ) : short ? (
+                      <span className="hint">Book is thinner than your committed minimum of {minBids} — it cannot seal.</span>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })()
+          ) : deal && stage === 'Setup' ? (
+            <div className="stack g3">
+              <div className="actions">
+                <button className="btn primary" type="button" disabled={!!busy} onClick={openBiddingWindow}>
+                  {busy === 'openBidding' ? 'Signing…' : 'Open bidding — 3 finalists, 2-minute window'}
+                </button>
+              </div>
+              <p className="hint">
+                Fixes your competition commitment on-ledger — deadline and a minimum book of 3 — before you
+                can see a single bid.
+              </p>
+            </div>
+          ) : (
+            <p className="hint" style={{ marginTop: 0 }}>
+              {deal ? 'The auction is complete for this stage.' : 'Open the closing room first.'}
+            </p>
+          )}
         </Card>
       )}
 
@@ -582,9 +874,10 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
           LP interest + participation) are signed in those seats; run Close once they are in.
         </p>
         <div className="taskq" style={{ marginTop: 14 }}>
+          {/* No "Sign auction certificate" row: the certificate is signatory gp+lpac and
+              only SelectLead can mint it — `have.cert` flips true via the auction card. */}
           <StepRow id="factory" label="Create registry allocation factory" done={!!have.factory} onClick={createFactory} />
-          <StepRow id="cert" label="Sign auction certificate" done={!!have.cert} onClick={createCert} />
-          <StepRow id="psa" label="Sign purchase agreement" done={!!have.psa} onClick={createPsa} />
+          <StepRow id="psa" label="Sign purchase agreement (at the certificate price)" done={!!have.psa} onClick={createPsa} disabled={!have.cert} />
           {/* No leg amounts on screen — this seat's own KPI tile says amounts are sealed. The
               commands still carry the figures (the demo's Close is pre-parameterised). */}
           <StepRow id="allocUnit" label="Mint + allocate unit leg → buyer" done={!!have.allocUnit} onClick={allocUnit} disabled={!have.factory} />

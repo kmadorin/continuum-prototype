@@ -19,6 +19,10 @@ import { tenantsFromRecords, type TenantRecord, type TenantStore } from '../../c
 const SEATS: Array<{ role: string; custodianName: string }> = [
   { role: 'gp', custodianName: 'Fireblocks — GP Treasury' },
   { role: 'buyer', custodianName: 'Copper — Northbeam Secondaries' },
+  // The syndicate bidders a real sealed-bid book needs. buyerB is a signable seat;
+  // buyerC is backend-held only (the spine files its bid headlessly — no tile).
+  { role: 'buyerB', custodianName: 'Anchorage Digital — Millbrook Capital' },
+  { role: 'buyerC', custodianName: 'Zodia Custody — Crestline Partners' },
   { role: 'lpExiting', custodianName: 'Northgate Trust — Calder Family Office' },
   { role: 'lpRolling', custodianName: 'BNY Digital — Hawthorn Pension' },
   { role: 'lpac', custodianName: 'State Street Digital — LPAC' },

@@ -14,7 +14,8 @@ import LPAC from './LPAC';
 const ME = 'continuum-lpac-demo::abc123';
 const deal = (stage: string): ActiveContract => ({
   contractId: 'd1',
-  templateId: 't',
+  // a real template id: reads narrow by `endsWith`, so a placeholder would be filtered out
+  templateId: '#continuum-contracts:Continuum.Deal:ContinuationDeal',
   args: { cv: 'Meridian CV I', dealId: 'M1', stage, refNav: '500000000.0' },
 });
 
@@ -27,11 +28,15 @@ function mounted(node: ReactNode) {
 }
 
 // Route reads by template suffix: the deal read returns our fixture, all else empty.
+// Mirrors HttpLedgerClient.activeContracts (ledger-client/src/client.ts:38-47): the
+// query is a WILDCARD and `templateId` narrows the result client-side. Views batch
+// their reads into one wildcard call and split it, so a mock that returned [] for the
+// untemplated case would starve them.
 function mockReads(dealStage: string | null) {
   vi.spyOn(reads, 'activeContracts').mockImplementation(async (_party, opts) => {
-    const t = (opts as { templateId?: string })?.templateId ?? '';
-    if (t.includes('Deal:ContinuationDeal') && dealStage) return [deal(dealStage)];
-    return [];
+    const all = dealStage ? [deal(dealStage)] : [];
+    const t = (opts as { templateId?: string })?.templateId;
+    return t ? all.filter((c) => c.templateId?.endsWith(t)) : all;
   });
 }
 

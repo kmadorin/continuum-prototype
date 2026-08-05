@@ -14,10 +14,12 @@ import type { ReactNode } from 'react';
 import { loadRegistry } from '../lib/useLedger';
 import { authFetch, setToken, clearToken } from '../lib/authToken';
 
-/** The six demo seats (also the backend usernames). */
-export type Role = 'gp' | 'buyer' | 'lpExiting' | 'lpRolling' | 'lpac' | 'valuer';
+/** The seven signable demo seats (also the backend usernames). buyerB is the rival
+ * finalist — the losing bidder's view is the demo's sharpest privacy moment. buyerC
+ * exists as a backend-held tenant only (it files the third bid headlessly): no seat. */
+export type Role = 'gp' | 'buyer' | 'buyerB' | 'lpExiting' | 'lpRolling' | 'lpac' | 'valuer';
 
-export const ROLES: Role[] = ['gp', 'buyer', 'lpExiting', 'lpRolling', 'lpac', 'valuer'];
+export const ROLES: Role[] = ['gp', 'buyer', 'buyerB', 'lpExiting', 'lpRolling', 'lpac', 'valuer'];
 
 /** Non-secret session identity, exactly what `/me` and `/auth/login` return. */
 export type Identity = { role: Role; party: string; custodianName: string };

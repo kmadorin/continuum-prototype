@@ -16,7 +16,15 @@ import LPAC from './LPAC';
 
 const ME_PARTY = 'continuum-gp-demo::abc123';
 const REGISTRY = {
-  parties: { gp: ME_PARTY, buyer: 'buyer::ns', lpExiting: 'lpx::ns', lpRolling: 'lpr::ns', lpac: 'lpac::ns' },
+  parties: {
+    gp: ME_PARTY,
+    buyer: 'buyer::ns',
+    buyerB: 'buyerB::ns',
+    buyerC: 'buyerC::ns',
+    lpExiting: 'lpx::ns',
+    lpRolling: 'lpr::ns',
+    lpac: 'lpac::ns',
+  },
   custodians: { gp: 'Fireblocks — GP treasury' },
 };
 
@@ -51,8 +59,13 @@ describe('persona views render in a signed-in backend session', () => {
   it.each(cases)('%s shows its header and reads its own ACS', async (_name, node, heading) => {
     render(signedIn(node));
     expect(await screen.findByText(heading)).toBeTruthy();
-    // The view drives at least one activeContracts read against its own party.
+    // The view drives at least one activeContracts read against its OWN party — the
+    // point being the party, not the template: reads now fetch the whole projection
+    // once per refresh and split it client-side (useLedger `myAcsMany`), so the
+    // second argument is absent for batched reads and a template filter for single ones.
     await waitFor(() => expect(reads.activeContracts).toHaveBeenCalled());
-    expect(reads.activeContracts).toHaveBeenCalledWith(ME_PARTY, expect.anything());
+    const parties = (reads.activeContracts as unknown as { mock: { calls: unknown[][] } }).mock
+      .calls.map((c) => c[0]);
+    expect(parties).toContain(ME_PARTY);
   });
 });

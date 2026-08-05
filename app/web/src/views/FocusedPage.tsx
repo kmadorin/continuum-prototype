@@ -65,8 +65,11 @@ function miniStages(role: Role, f: Facts): Stage[] {
     // Three cues need three distinct terms: keying both 'Price disclosed' and 'Closed' off the
     // same boolean collapsed this to two reachable states and lit 'Price disclosed' from the
     // close rather than from the price. The bid window is open once the deal exists.
+    // Both bidder seats share the cues; the middle one flips on the DERIVED price
+    // (ApplyAuctionResult), which is the auction completing from a bidder's view.
     case 'buyer':
-      return build(['Bid open', 'Price disclosed', 'Closed'], [!!f.deal, priceSet, closed]);
+    case 'buyerB':
+      return build(['Bid open', 'Price derived', 'Closed'], [!!f.deal, priceSet, closed]);
     case 'lpExiting':
       return build(['Price set', 'Elected', 'Settled'], [priceSet, f.ownElection, closed || f.ownUsdc > 0]);
     case 'lpRolling':
@@ -118,6 +121,7 @@ function seatNav(role: Role): TabDef[] {
     case 'valuer':
       return [{ id: 'workspace', label: 'Valuation report' }];
     case 'buyer':
+    case 'buyerB':
       return [{ id: 'workspace', label: 'Bid & holding' }];
     case 'lpExiting':
       return [{ id: 'workspace', label: 'Election & proceeds' }];
@@ -139,6 +143,7 @@ const SEAT_PURPOSE: Record<Role, string> = {
   gp: '',
   valuer: 'Independent valuation agent — sign and anchor the NAV range',
   buyer: 'Secondary buyer — sealed bid, blind to every other buyer',
+  buyerB: 'Rival finalist — sealed bid, blind to every other buyer',
   lpExiting: 'Exiting LP — sell at the clearing price, privately',
   lpRolling: 'Rolling LP — roll into the new vehicle, privately',
   lpac: 'LPAC oversight — consent, fairness, and the scoped post-close view',
@@ -152,7 +157,10 @@ function SeatBody({ role, section }: { role: Role; section: string }) {
     if (section === 'ledger') return <AuditTrail />;
     return (
       <div className="stack g4">
-        <LPAC embedded={['governance']} />
+        {/* One mount, two sections: each <LPAC> runs its own refresh poller, so the
+            adjacent ones share a single fetch. 'window' stays separate below because
+            the approvals queue sits between them. */}
+        <LPAC embedded={['governance', 'auction']} />
         {approvals.length > 0 && <ApprovalQueue />}
         <LPAC embedded={['window']} />
       </div>
@@ -163,6 +171,7 @@ function SeatBody({ role, section }: { role: Role; section: string }) {
     case 'valuer':
       return <Valuer />;
     case 'buyer':
+    case 'buyerB':
       return <Buyer embedded={['bid', 'delegation', 'holding']} />;
     case 'lpExiting':
       return <ExitingLP embedded={['election', 'preauth', 'holding']} />;

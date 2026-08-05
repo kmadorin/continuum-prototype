@@ -37,16 +37,18 @@ const fmtUsdM = (n: number) => `$${(n / 1_000_000).toFixed(1)}M`;
 type TabId = 'overview' | 'valuation' | 'auction' | 'settlement' | 'documents' | 'ledger';
 
 // ── lifecycle derivation ──────────────────────────────────────────────────────
-const STAGE_LABELS = ['LPAC Consent', 'Valuation', 'Auction', 'Elections', 'Issuance', 'Close'] as const;
+const STAGE_LABELS = ['Valuation', 'Auction', 'LPAC Consent', 'Elections', 'Issuance', 'Close'] as const;
 
 /**
- * Map the on-ledger deal state to the six-stage stepper, in ILPA order: LPAC waives
- * the conflict / blesses the PROCESS before it runs (it does not approve the price),
- * so LPAC Consent leads, then the independent Valuation validates, then the Auction
- * discovers the price. The ContinuationDeal.stage field is Setup → Consented →
+ * Map the on-ledger deal state to the six-stage stepper, in the real auction order:
+ * the independent Valuation anchors first, the sealed-bid Auction DERIVES the price
+ * (Setup → Bidding → LeadSelected), and only then does the LPAC consent — the ledger
+ * gates RecordConsent on LeadSelected, so the LPAC waives conflicts against a KNOWN
+ * lead and price (the ILPA disclosure package). The stage field then runs Consented →
  * Electing → Closed; a SettlementReceipt means Close happened. Each stage's `done`
- * is set independently from real on-ledger facts (consent, a ValuationReport in this
- * seat's ACS, a clearing price, a receipt); active = first not-done in display order.
+ * is set independently from real on-ledger facts (a ValuationReport in this seat's
+ * ACS, a derived clearing price, consent, a receipt); active = first not-done in
+ * display order.
  */
 export function deriveStages(
   deal: ActiveContract | null,
@@ -59,9 +61,10 @@ export function deriveStages(
   const closed = stage === 'Closed' || hasReceipt;
 
   const done: Record<(typeof STAGE_LABELS)[number], boolean> = {
-    'LPAC Consent': consented,
     Valuation: hasValuation,
+    // The deal only carries a clearingPrice once ApplyAuctionResult ran (LeadSelected+).
     Auction: hasClearing,
+    'LPAC Consent': consented,
     Elections: closed,
     Issuance: closed,
     Close: closed,
@@ -89,22 +92,25 @@ function whatNext(role: Role, activeLabel: string | null, hasDeal: boolean): str
   if (!activeLabel) return 'Deal closed — the settlement receipt is anchored on-ledger. Verify it in the Ledger tab.';
   const m: Record<string, Partial<Record<Role, string>>> = {
     Valuation: {
-      gp: 'Open the closing room, then set the clearing price once the independent valuation is in.',
+      gp: 'Open the closing room, then open bidding — the clearing price will be derived from the winning bid, never typed.',
       valuer: 'The GP opened the closing room — that is the request for your independent valuation. Sign and anchor it on the Valuation tab; your hash becomes the reference every seat verifies.',
       lpac: 'Review and verify the valuation + fairness documents on the Valuation tab.',
-      buyer: 'Review the independent valuation, then ready your sealed bid.',
-      lpExiting: 'Await the independent valuation — your sell decision comes after the price is set.',
-      lpRolling: 'Await the independent valuation — weigh roll vs sell once the price is set.',
-    },
-    'LPAC Consent': {
-      gp: 'Awaiting LPAC consent — it advances the deal so you can open elections.',
-      lpac: 'Record LPAC consent from your Approval queue to open the room.',
+      buyer: 'Review the independent valuation — the sealed-bid window opens next.',
+      buyerB: 'Review the independent valuation — the sealed-bid window opens next.',
+      lpExiting: 'Await the independent valuation — your sell decision comes after the auction derives the price.',
+      lpRolling: 'Await the independent valuation — weigh roll vs sell once the auction derives the price.',
     },
     Auction: {
-      gp: 'Set the clearing price and disclose it to the room (Valuation tab).',
-      buyer: 'Submit your sealed bid on the Auction & Elections tab — blind to every other buyer.',
-      lpExiting: 'The auction is clearing — your election opens next.',
-      lpRolling: 'The auction is clearing — your roll/sell election opens next.',
+      gp: 'Run the auction on the Auction & Elections tab: open bidding, close the book after the deadline, then select the lead — its bid becomes the clearing price.',
+      buyer: 'File your sealed bid on the Auction & Elections tab — blind to every other buyer — then reveal it once the book is attested.',
+      buyerB: 'File your sealed bid — blind to every other buyer — then reveal it once the book is attested.',
+      lpac: 'Attest the sealed book from your Governance workspace once the GP closes bidding — your signature certifies the roster is complete.',
+      lpExiting: 'The auction is deriving the price — your election opens after LPAC consent.',
+      lpRolling: 'The auction is deriving the price — your roll/sell election opens after LPAC consent.',
+    },
+    'LPAC Consent': {
+      gp: 'Awaiting LPAC consent — recorded against the selected lead and derived price; it advances the deal so you can open elections.',
+      lpac: 'Record LPAC consent from your Approval queue — you consent against a known lead and price.',
     },
     Elections: {
       // Elections is the ACTIVE stage — they are already open. Telling the GP to open them is
@@ -143,7 +149,7 @@ function buildFeed(s: {
   s.consents.forEach(() => f.push({ text: 'LPAC recorded consent', tone: 'ok' }));
   if (s.deal?.args.clearingPrice) {
     const pct = Math.round(Number(s.deal.args.clearingPrice) * 100);
-    f.push({ text: `Clearing price set — ${pct}% of NAV`, tone: 'ok' });
+    f.push({ text: `Clearing price derived from the winning bid — ${pct}% of NAV`, tone: 'ok' });
   }
   // Both feeds are built from the CONTENTLESS markers — the only thing the GP can see. The
   // amounts behind them are in contracts the GP is not a stakeholder of, which is the point:
@@ -361,16 +367,16 @@ export default function DealPage() {
               unitsIssued={receipt ? Number(receipt.args.totalUnits) : null}
               onNavigate={setTab}
             />
-            <Advisor embedded={['clearing']} />
+            <Advisor embedded={['room']} />
           </div>
         )}
 
         {tab === 'auction' && (
           <TabActions
             title="Auction & Elections"
-            note="Sealed-bid auction and per-LP roll/sell elections. Amounts stay peer-blind — you see only that a bid or election was filed, never the figures, until the atomic Close. Open elections once the deal is Consented."
+            note="Sealed-bid auction and per-LP roll/sell elections. The clearing price is READ off the winning bid — nobody types it. Amounts stay peer-blind: you see only that a bid or election was filed, never the figures, until the atomic Close."
           >
-            <Advisor embedded={['elections']} />
+            <Advisor embedded={['auction', 'elections']} />
           </TabActions>
         )}
 
@@ -459,7 +465,8 @@ const PARTICIPANTS: Array<{ role: keyof typeof custodians; seat: string; sees: s
   { role: 'gp', seat: 'Advisor / Organizer', sees: 'Deal state, proofs — never sealed bids or elections' },
   { role: 'valuer', seat: 'Independent valuer', sees: 'Its own valuation and anchor hash only' },
   { role: 'lpac', seat: 'LPAC oversight', sees: 'Bid markers, fairness scope — never amounts pre-close' },
-  { role: 'buyer', seat: 'Secondary buyer', sees: 'Its own bid and leg — no other bids or elections' },
+  { role: 'buyer', seat: 'Secondary buyer (lead finalist)', sees: 'Its own bid and leg — no other bids or elections' },
+  { role: 'buyerB', seat: 'Secondary buyer (rival finalist)', sees: 'Its own bid only — never a rival number, before or after' },
   { role: 'lpExiting', seat: 'Exiting LP', sees: 'Its own election and cash leg — no peer elections' },
   { role: 'lpRolling', seat: 'Rolling LP', sees: 'Its own election and rolled units — no peer elections' },
 ];

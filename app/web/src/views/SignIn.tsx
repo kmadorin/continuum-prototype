@@ -84,9 +84,17 @@ const META: Record<Role, RoleMeta> = {
   buyer: {
     avatar: 'NB',
     name: 'Northbeam Secondaries',
-    seat: 'Secondary Buyer',
-    blurb: 'One of 4 buyers. Files a sealed bid blind to the others; reuses one verified credential across deals.',
+    seat: 'Secondary Buyer — Finalist',
+    blurb: 'One of 3 finalists. Files a sealed bid blind to the others; reuses one verified credential across deals.',
     cta: 'Enter as buyer',
+  },
+  buyerB: {
+    avatar: 'MC',
+    name: 'Millbrook Capital',
+    seat: 'Secondary Buyer — Rival finalist',
+    blurb:
+      'The rival finalist. Bids against Northbeam sealed — and can prove after the close that it never saw a rival number.',
+    cta: 'Enter as rival bidder',
   },
   lpac: {
     avatar: 'LP',

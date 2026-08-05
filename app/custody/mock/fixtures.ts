@@ -23,14 +23,17 @@ export type AcsFixture = SeedContract[];
 export type AuditFixture = AuditEntry[];
 export type UpdatesFixture = Record<string, unknown>;
 
-/** The six custody roles, in the prod order. */
-export const ROLES = ['gp', 'buyer', 'lpExiting', 'lpRolling', 'lpac', 'valuer'] as const;
+/** The eight custody roles, in the prod order. buyerB/buyerC are the syndicate
+ * bidders the real sealed-bid auction needs (three bids make a book). */
+export const ROLES = ['gp', 'buyer', 'buyerB', 'buyerC', 'lpExiting', 'lpRolling', 'lpac', 'valuer'] as const;
 export type Role = (typeof ROLES)[number];
 
 /** Custodian display names — must match prod's story (provision.ts ROLES). */
 const CUSTODIAN: Record<Role, string> = {
   gp: 'Fireblocks — GP Treasury',
   buyer: 'Copper — Northbeam Secondaries',
+  buyerB: 'Anchorage Digital — Millbrook Capital',
+  buyerC: 'Zodia Custody — Crestline Partners',
   lpExiting: 'Northgate Trust — Calder Family Office',
   lpRolling: 'BNY Digital — Hawthorn Pension',
   lpac: 'State Street Digital — LPAC',
@@ -44,6 +47,8 @@ const CUSTODIAN: Record<Role, string> = {
 const MNEMONICS: Record<Role, string> = {
   gp: 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about',
   buyer: 'legal winner thank year wave sausage worth useful legal winner thank yellow',
+  buyerB: 'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong',
+  buyerC: 'jelly better achieve collect unaware mountain thought cargo oxygen act hood bridge',
   lpExiting: 'letter advice cage absurd amount doctor acoustic avoid letter advice cage above',
   lpRolling: 'all hour make first leader extend hole alien behind guard gospel lava',
   lpac: 'vessel ladder alter error federal sibling chat ability sun glass valve picture',

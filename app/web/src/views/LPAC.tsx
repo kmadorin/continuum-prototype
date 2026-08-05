@@ -17,6 +17,7 @@ import { useState } from 'react';
 import { Check } from 'lucide-react';
 import type { ActiveContract } from '../../../ledger-client/src/types';
 import { useLedger, T, R, counter, DEAL_ID, DEMO, shortParty } from '../lib/useLedger';
+import { attestSeal } from '../lib/ops';
 import { useSession } from '../state/WalletSession';
 import { HashChip, VerifyBadge, useVerify } from '../components/DocVerify';
 import { Card, StageHead, fmtM, fmtPct } from './shared';
@@ -24,8 +25,9 @@ import { ErrNote, pick, useAction, useRefresh } from './parts';
 
 // `embedded` mounts only the cards for a given Deal Page tab (dropping the
 // standalone StageHead + deal-summary chrome the page already renders). RecordConsent
-// itself lives in the four-eyes Approval queue, not here.
-export type LpacSection = 'governance' | 'window';
+// itself lives in the four-eyes Approval queue, not here. `auction` is the seat's
+// sealed-book duty: attest the roster, then receive the scoped certificate.
+export type LpacSection = 'governance' | 'auction' | 'window';
 
 // A single reviewable document row inside the LPAC review queue — owns its own
 // verify state (so the two docs verify independently) and renders the hash chip +
@@ -82,32 +84,62 @@ export default function LPAC({ embedded }: { embedded?: LpacSection[] } = {}) {
   const [valuation, setValuation] = useState<ActiveContract | null>(null);
   const [opinion, setOpinion] = useState<ActiveContract | null>(null);
   const [disclosures, setDisclosures] = useState<ActiveContract[]>([]);
+  const [markers, setMarkers] = useState<ActiveContract[]>([]);
+  const [bookProp, setBookProp] = useState<ActiveContract | null>(null);
+  const [attested, setAttested] = useState<ActiveContract | null>(null);
+  const [cert, setCert] = useState<ActiveContract | null>(null);
 
   const refresh = async (alive: () => boolean = () => true) => {
     // No SettlementReceipt read: it is `signatory gp, observer room` (Deal.daml:122-131) and the
     // LPAC is neither, so it can never enter this seat's projection. FairnessDisclosure
-    // (observer lpac) is this seat's post-close artifact.
-    const [d, c, v, o, f] = await Promise.all([
-      L.myAcs(R.deal),
-      L.myAcs(R.consent),
-      L.myAcs(R.valuation),
-      L.myAcs(R.opinion),
-      L.myAcs(R.disclosure),
-    ]);
+    // (observer lpac) is this seat's post-close artifact. No SealedBid/RevealedBid read
+    // EVER: the lpac is not a stakeholder of either — it counts markers and receives the
+      // ONE ACS fetch, split by template — `myAcs` sends a wildcard query and narrows
+      // client-side, so per-template reads pull the whole projection each time.
+    // aggregate certificate, never the tape.
+    const [d, c, v, o, f, mk, bp, ba, ac] = await L.myAcsMany([R.deal, R.consent, R.valuation, R.opinion, R.disclosure, R.bidFiled, R.bookProposal, R.bookAttestation, R.cert]);
     if (!alive()) return;
     // Scope EVERY read to the current epoch. The devnet is append-only and a demo reset only
     // rotates the join keys, so an unscoped read surfaces prior runs: an unscoped deal picked
     // the last epoch's `Closed` one, which flipped this seat into read-only "Oversight mode"
     // (hiding the fairness + waiver buttons) and opened the post-close window on a fresh deal.
-    // Per-template keys differ — ContinuationDeal has no dealId (scope by `cv`), while
-    // FairnessDisclosure carries `dealId = cv` (Deal.daml:98).
+    // `dealId` is the join key for the auction family AND the antecedent DAG. Only the
+    // deal itself (found by `cv`) and the post-close FairnessDisclosure (Deal.daml:125)
+    // key on the display name.
     setDeal(pick(d, (x) => x.args.cv === DEMO.cv));
     setConsent(pick(c, (x) => x.args.dealId === DEAL_ID));
     setValuation(pick(v, (x) => x.args.dealId === DEAL_ID));
     setOpinion(pick(o, (x) => x.args.dealId === DEAL_ID));
     setDisclosures(f.filter((x) => x.args.dealId === DEMO.cv));
+    const forDeal = (x: ActiveContract) => x.args.dealId === DEAL_ID;
+    setMarkers(mk.filter(forDeal));
+    setBookProp(pick(bp, forDeal));
+    setAttested(pick(ba, forDeal));
+    setCert(pick(ac, forDeal));
   };
   useRefresh(refresh, [L.me]);
+
+  // The roster the GP proposes vs the markers this seat OBSERVES on-ledger. The lpac is
+  // the one party that sees every BidFiled, so it — and only it — can check "this roster
+  // is the whole book" before signing. That check is the trust boundary: Daml cannot
+  // enumerate the ACS, so the attestation is an off-ledger verification put on-ledger.
+  const rosterBuyers = ((bookProp?.args.sealedRoster as { _1: string }[] | undefined) ?? []).map((t) => t._1);
+  const markerBuyers = markers.map((m) => String(m.args.buyer));
+  const rosterComplete =
+    rosterBuyers.length === markerBuyers.length &&
+    [...rosterBuyers].sort().join('|') === [...markerBuyers].sort().join('|');
+
+  const attest = () =>
+    run('attest', async () => {
+      if (!bookProp) throw new Error('No sealed-book proposal from the GP yet.');
+      if (!rosterComplete)
+        throw new Error(
+          'Roster does not match the bid markers you observe — do not sign an incomplete book.',
+        );
+      await L.submit([attestSeal(bookProp.contractId)], R.bookAttestation);
+      await refresh();
+      return 'Sealed book attested — your signature certifies the roster is the complete book. Reveal invites are out.';
+    });
 
   const grantConsent = () =>
     run('grant', async () => {
@@ -159,9 +191,11 @@ export default function LPAC({ embedded }: { embedded?: LpacSection[] } = {}) {
   const stage = (deal?.args.stage as string) ?? null;
   // The FairnessDisclosure is this seat's own post-close projection, epoch-scoped above.
   const closed = stage === 'Closed' || disclosures.length > 0;
-  // RecordConsent (four-eyes release in the Approval queue) advances Setup → Consented.
-  // Once past Setup the LPAC's oversight is complete and time-stamped on-ledger.
-  const consentRecorded = !!stage && stage !== 'Setup';
+  // RecordConsent (four-eyes release in the Approval queue) advances LeadSelected →
+  // Consented — the LPAC consents against a KNOWN lead and price. An explicit stage
+  // list, NOT "past Setup": Bidding/LeadSelected are pre-consent stages now, and the
+  // old predicate would have flipped this seat read-only the moment bidding opened.
+  const consentRecorded = !!stage && ['Consented', 'Electing', 'Closed'].includes(stage);
   const valuerName = 'Kroll Valuation Services';
   const lpacName = custodianName ?? 'State Street — LPAC';
 
@@ -238,14 +272,87 @@ export default function LPAC({ embedded }: { embedded?: LpacSection[] } = {}) {
                     </button>
                   </div>
                   <p className="hint">
-                    Then record LPAC consent from your <b>Approval queue</b> below — the four-eyes release
-                    advances the deal so the GP can open elections.
+                    Once the auction selects a lead, record LPAC consent from your <b>Approval queue</b> below —
+                    you consent against a known lead and derived price, and the four-eyes release advances the
+                    deal so the GP can open elections.
                   </p>
                 </div>
               )}
             </div>
           </div>
         </div>
+      )}
+
+      {show('auction') && (
+      <Card title="Sealed-bid auction — oversight">
+        {cert ? (
+          // The scoped proof: the ILPA disclosure package (count, spread, winner,
+          // justification, tabulation digest) — never the per-bidder tape.
+          <div className="stack g3">
+            <span className="chip ok">Auction certificate — signed by you and the GP</span>
+            <dl className="kv">
+              <dt>Clearing price</dt>
+              <dd>{fmtPct(cert.args.clearingPct)} of NAV — read off the winning bid</dd>
+              <dt>Lead</dt>
+              <dd className="mono">{shortParty(String(cert.args.leadBuyer))}</dd>
+              <dt>Bids</dt>
+              <dd>
+                {Number(cert.args.bidCount)} sealed, spread {fmtPct(cert.args.bidLow)}–{fmtPct(cert.args.bidHigh)}
+              </dd>
+              <dt>Lead was highest</dt>
+              <dd>{cert.args.leadWasHighest ? 'Yes' : `No — justification: ${String(cert.args.justification ?? '')}`}</dd>
+              <dt>Bid tabulation</dt>
+              <dd>
+                <HashChip hash={String(cert.args.bidTabulationHash)} />
+              </dd>
+            </dl>
+            <span className="cant-see">
+              You received the conflict package, not the bid tape — per-bidder amounts never entered your
+              projection.
+            </span>
+          </div>
+        ) : bookProp && !attested ? (
+          // THE trust boundary: the LPAC signs that the proposed roster is the WHOLE
+          // book. It can check, because it observes every BidFiled marker.
+          <div className="stack g3">
+            <p className="hint" style={{ marginTop: 0 }}>
+              The GP proposes to seal a book of <b>{rosterBuyers.length}</b> bids. You observe{' '}
+              <b>{markers.length}</b> bid markers on-ledger. Attesting is YOUR signature that this roster is
+              the complete book — the certificate's integrity rests on it.
+            </p>
+            {!rosterComplete && (
+              <div className="callout fail">
+                <div className="ct">Roster mismatch</div>
+                <p>The proposed roster does not match the markers you observe. Do not sign.</p>
+              </div>
+            )}
+            <div className="actions">
+              <button className="btn primary" type="button" disabled={!!busy || !rosterComplete} onClick={attest}>
+                {busy === 'attest' ? 'Signing…' : 'Attest the sealed book'}
+              </button>
+            </div>
+          </div>
+        ) : attested ? (
+          <div className="stack g3">
+            <span className="chip ok">Book sealed and attested</span>
+            <p className="hint" style={{ margin: 0 }}>
+              Buyers are revealing to the GP — not to you. Your next artifact is the certificate: count,
+              spread, lead and justification, never the amounts.
+            </p>
+          </div>
+        ) : (
+          <div className="stack g3">
+            <dl className="kv">
+              <dt>Sealed bids filed</dt>
+              <dd>{markers.length}</dd>
+            </dl>
+            <span className="cant-see">
+              Contents sealed from you and from the GP — you both see only THAT each finalist bid, plus a
+              salted commitment.
+            </span>
+          </div>
+        )}
+      </Card>
       )}
 
       {show('window') && (
