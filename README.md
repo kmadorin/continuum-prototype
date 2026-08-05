@@ -80,9 +80,11 @@ docs/              specs, plans, deploy recipes, live-proof logs
 ## Running
 
 ```bash
-# Daml contracts + tests
-cd continuum-daml/contracts && daml build
-cd ../.. && daml test
+# Daml contracts + tests — this project uses dpm, NOT the `daml` CLI.
+# Build per package, in dependency order (tests depends on contracts + scripts dars):
+cd continuum-daml/contracts && ~/.dpm/bin/dpm build
+cd ../scripts && ~/.dpm/bin/dpm build
+cd ../tests && ~/.dpm/bin/dpm build && ~/.dpm/bin/dpm test
 
 # App (needs a 5N devnet token in app/.env — never commit it)
 cd app/custody && npm install && npm run dev

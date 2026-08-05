@@ -144,7 +144,7 @@ export function LPElectionView({
           </button>
           {!deal && <span className="hint">Waiting for the advisor to open the closing room.</span>}
           {deal && !electionsOpen && (
-            <span className="hint">Waiting for elections to open — the advisor sets the price and clicks Open elections first.</span>
+            <span className="hint">Waiting for elections to open — the auction derives the price and the advisor opens elections first.</span>
           )}
         </div>
       ) : (

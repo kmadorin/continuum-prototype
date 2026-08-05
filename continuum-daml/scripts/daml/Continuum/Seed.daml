@@ -59,6 +59,8 @@ seedDeal2Reusing s = do
   Some cred <- queryContractId b1 c1
   assert cred.valid                       -- credential from deal #1 still valid
   _ <- submit b1 do
-    createCmd SealedBid with gp = s.gp; buyer = b1; dealId = "BW"; pctOfNav = 0.95; capacity = 5000000.0
+    createCmd SealedBid with
+      gp = s.gp; buyer = b1; dealId = "BW"; pctOfNav = 0.95; capacity = 5000000.0
+      salt = "bw/b1"
   Some cred2 <- queryContractId b1 c1
   assert cred2.valid                      -- same credential unchanged (reused, not re-issued)

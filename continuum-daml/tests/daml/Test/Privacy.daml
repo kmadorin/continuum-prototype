@@ -26,7 +26,7 @@ privacyScoped = do
   -- buyers blind to each other's sealed bids
   b1 <- allocateParty "B1"
   b2 <- allocateParty "B2"
-  _ <- submit b1 do createCmd SealedBid with gp; buyer = b1; dealId = "D1"; pctOfNav = 0.9; capacity = 1000000.0
+  _ <- submit b1 do createCmd SealedBid with gp; buyer = b1; dealId = "D1"; pctOfNav = 0.9; capacity = 1000000.0; salt = "d1/b1"
   b2v <- query @SealedBid b2
   b2v === []
   prep <- setupPreClose

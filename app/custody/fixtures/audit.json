@@ -5,7 +5,7 @@
     "custodianName": "Kroll Valuation Services",
     "party": "continuum-valuer-mock::12209e995d09b72530f1a67c87bbe7024fedf5a479f082f2f16dbce4a3a1a312a59d",
     "keyFingerprint": "12209e995d09b72530f1a67c87bbe7024fedf5a479f082f2f16dbce4a3a1a312a59d",
-    "updateId": "122026da67bbbfb221a287a909fe82330014561f3c7cd085e5e020d6826d9d3659e3",
+    "updateId": "1220c14eaa4fd20f2d4d1e2942c787fefe6970669defdc0285a9a51a3229c9aa8358",
     "action": "create ValuationReport",
     "outcome": "signed"
   },
@@ -15,18 +15,8 @@
     "custodianName": "State Street Digital — LPAC",
     "party": "continuum-lpac-mock::12207264af1f23c82a6edd0f8ff3c3663f4b4fead990465bfa1920fa3fc77fe445ea",
     "keyFingerprint": "12207264af1f23c82a6edd0f8ff3c3663f4b4fead990465bfa1920fa3fc77fe445ea",
-    "updateId": "12209a3581c842b1b4efc41e5e0737ade7c85822cba260b0cf86b33baf6169ab8101",
+    "updateId": "12205e4ad8246bd205919466cc8d02b995fbc4b3866e1ea18bccecf352c5b539bdf7",
     "action": "create FairnessOpinion",
-    "outcome": "signed"
-  },
-  {
-    "ts": "2026-07-15T09:00:00Z",
-    "username": "lpac",
-    "custodianName": "State Street Digital — LPAC",
-    "party": "continuum-lpac-mock::12207264af1f23c82a6edd0f8ff3c3663f4b4fead990465bfa1920fa3fc77fe445ea",
-    "keyFingerprint": "12207264af1f23c82a6edd0f8ff3c3663f4b4fead990465bfa1920fa3fc77fe445ea",
-    "updateId": "122067ff0781e7546a72a78760e61bb8e1bfa0e54c1b1059a88951222d12044e1877",
-    "action": "RecordConsent",
     "outcome": "signed"
   },
   {
@@ -35,8 +25,8 @@
     "custodianName": "Fireblocks — GP Treasury",
     "party": "continuum-gp-mock::1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e",
     "keyFingerprint": "1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e",
-    "updateId": "122040793b99d60693f5ee9e0b0707f867ec8e823c12e61cf3c6f8f555d678da43d7",
-    "action": "SetClearing",
+    "updateId": "12206fe3b9c3f54eece28701838019dbe5b29c597e506e19c9931bbdd26def1103fb",
+    "action": "OpenBidding",
     "outcome": "signed"
   },
   {
@@ -45,8 +35,108 @@
     "custodianName": "Copper — Northbeam Secondaries",
     "party": "continuum-buyer-mock::1220b982c704c853a6497721ad46bd15bbb68bb46123603e380b1ffe26ccd3d5abd8",
     "keyFingerprint": "1220b982c704c853a6497721ad46bd15bbb68bb46123603e380b1ffe26ccd3d5abd8",
-    "updateId": "1220f402250f95ff110dd582ae2aa0176248fb0eb2dd951542951609506e9e2b05a9",
-    "action": "create SealedBid",
+    "updateId": "1220e0b47d70edda15ea6819fda7a4dd7247c015135202ddde9e2ffcecff3f47c6c1",
+    "action": "create SealedBid + FileBid",
+    "outcome": "signed"
+  },
+  {
+    "ts": "2026-07-15T09:00:00Z",
+    "username": "buyerB",
+    "custodianName": "Anchorage Digital — Millbrook Capital",
+    "party": "continuum-buyerB-mock::12207dba68cc1122592eeeed453184f6fa2e2dc380cc52ded44770b1c1328a789836",
+    "keyFingerprint": "12207dba68cc1122592eeeed453184f6fa2e2dc380cc52ded44770b1c1328a789836",
+    "updateId": "12206174a99ee7a036327d66c04fd77b0bcffbcd484205af90501c2da3b679380efb",
+    "action": "create SealedBid + FileBid",
+    "outcome": "signed"
+  },
+  {
+    "ts": "2026-07-15T09:00:00Z",
+    "username": "buyerC",
+    "custodianName": "Zodia Custody — Crestline Partners",
+    "party": "continuum-buyerC-mock::1220e842f5230c193c236173160bec03da8f034bf4f4ead458f5e816104edfbbec7c",
+    "keyFingerprint": "1220e842f5230c193c236173160bec03da8f034bf4f4ead458f5e816104edfbbec7c",
+    "updateId": "122046fbf04fcd2ffdee72dd74b25984ad593b0890a034333a02c3c7a6a03a79d7d2",
+    "action": "create SealedBid + FileBid",
+    "outcome": "signed"
+  },
+  {
+    "ts": "2026-07-15T09:00:00Z",
+    "username": "gp",
+    "custodianName": "Fireblocks — GP Treasury",
+    "party": "continuum-gp-mock::1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e",
+    "keyFingerprint": "1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e",
+    "updateId": "122062a011d0e5314013b577a22b59d17cf2b1c246d0d7926e8844ab956d68a96536",
+    "action": "CloseBidding",
+    "outcome": "signed"
+  },
+  {
+    "ts": "2026-07-15T09:00:00Z",
+    "username": "lpac",
+    "custodianName": "State Street Digital — LPAC",
+    "party": "continuum-lpac-mock::12207264af1f23c82a6edd0f8ff3c3663f4b4fead990465bfa1920fa3fc77fe445ea",
+    "keyFingerprint": "12207264af1f23c82a6edd0f8ff3c3663f4b4fead990465bfa1920fa3fc77fe445ea",
+    "updateId": "12201f43148fe3997c1c61dd459f0445ad20bf856fef1641dcc07e0aaef6b4b73824",
+    "action": "AttestSeal",
+    "outcome": "signed"
+  },
+  {
+    "ts": "2026-07-15T09:00:00Z",
+    "username": "buyer",
+    "custodianName": "Copper — Northbeam Secondaries",
+    "party": "continuum-buyer-mock::1220b982c704c853a6497721ad46bd15bbb68bb46123603e380b1ffe26ccd3d5abd8",
+    "keyFingerprint": "1220b982c704c853a6497721ad46bd15bbb68bb46123603e380b1ffe26ccd3d5abd8",
+    "updateId": "12202a43d063fe0fc07418da1e03a4ee2166961af57ebd1ff972ced497fad415fa53",
+    "action": "Reveal",
+    "outcome": "signed"
+  },
+  {
+    "ts": "2026-07-15T09:00:00Z",
+    "username": "buyerB",
+    "custodianName": "Anchorage Digital — Millbrook Capital",
+    "party": "continuum-buyerB-mock::12207dba68cc1122592eeeed453184f6fa2e2dc380cc52ded44770b1c1328a789836",
+    "keyFingerprint": "12207dba68cc1122592eeeed453184f6fa2e2dc380cc52ded44770b1c1328a789836",
+    "updateId": "12201bce398826a5d355d7f990edf721f4f488a84dd097fe5442aa54fa70db8c8be4",
+    "action": "Reveal",
+    "outcome": "signed"
+  },
+  {
+    "ts": "2026-07-15T09:00:00Z",
+    "username": "buyerC",
+    "custodianName": "Zodia Custody — Crestline Partners",
+    "party": "continuum-buyerC-mock::1220e842f5230c193c236173160bec03da8f034bf4f4ead458f5e816104edfbbec7c",
+    "keyFingerprint": "1220e842f5230c193c236173160bec03da8f034bf4f4ead458f5e816104edfbbec7c",
+    "updateId": "122068d32656c1589920344d7a22fbc41dc93dfc5f5908d4def096edef4e48243ddb",
+    "action": "Reveal",
+    "outcome": "signed"
+  },
+  {
+    "ts": "2026-07-15T09:00:00Z",
+    "username": "gp",
+    "custodianName": "Fireblocks — GP Treasury",
+    "party": "continuum-gp-mock::1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e",
+    "keyFingerprint": "1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e",
+    "updateId": "12204aec765276591d65f40f586882b8617535b8a8383b56c14f3dfd2d6ebd0614c9",
+    "action": "SelectLead",
+    "outcome": "signed"
+  },
+  {
+    "ts": "2026-07-15T09:00:00Z",
+    "username": "gp",
+    "custodianName": "Fireblocks — GP Treasury",
+    "party": "continuum-gp-mock::1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e",
+    "keyFingerprint": "1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e",
+    "updateId": "1220ca9a37399debf0e8c6d90696b7d7125ea59d6dc21b76d90bb5f9120b64ea6c8b",
+    "action": "ApplyAuctionResult",
+    "outcome": "signed"
+  },
+  {
+    "ts": "2026-07-15T09:00:00Z",
+    "username": "lpac",
+    "custodianName": "State Street Digital — LPAC",
+    "party": "continuum-lpac-mock::12207264af1f23c82a6edd0f8ff3c3663f4b4fead990465bfa1920fa3fc77fe445ea",
+    "keyFingerprint": "12207264af1f23c82a6edd0f8ff3c3663f4b4fead990465bfa1920fa3fc77fe445ea",
+    "updateId": "122088e52826b32428ee0dda42536a136c7bccbf1f5f6d6a0ee3801fe6210a166011",
+    "action": "RecordConsent",
     "outcome": "signed"
   },
   {
@@ -55,7 +145,7 @@
     "custodianName": "Northgate Trust — Calder Family Office",
     "party": "continuum-lpExiting-mock::1220445ebb4499ef2f118cca6d83e36d02265ea27df8c217390dbfbc3ce76b4fd5dc",
     "keyFingerprint": "1220445ebb4499ef2f118cca6d83e36d02265ea27df8c217390dbfbc3ce76b4fd5dc",
-    "updateId": "12207b1a982146e50382e35a0c235bd82f286bcf7a7ff89c4f0f4690bb1a6869dcff",
+    "updateId": "12206fa807d27fc917e0c8eadee8d2c128ff8c5618bc46541aa7069a993a3a57716a",
     "action": "create LPElection",
     "outcome": "signed"
   },
@@ -65,7 +155,7 @@
     "custodianName": "Fireblocks — GP Treasury",
     "party": "continuum-gp-mock::1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e",
     "keyFingerprint": "1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e",
-    "updateId": "1220a1c6ee6a4fa904d071502be284f7b63b50ef1973cea8f43c79e007015158694e",
+    "updateId": "122036c57ec9e04ed639b3f1f1111039feaed9fd615218f76b60cdbcff16ad5970de",
     "action": "AllocationFactory_Allocate (unit-buyer)",
     "outcome": "signed"
   },
@@ -75,7 +165,7 @@
     "custodianName": "Copper — Northbeam Secondaries",
     "party": "continuum-buyer-mock::1220b982c704c853a6497721ad46bd15bbb68bb46123603e380b1ffe26ccd3d5abd8",
     "keyFingerprint": "1220b982c704c853a6497721ad46bd15bbb68bb46123603e380b1ffe26ccd3d5abd8",
-    "updateId": "1220ab1b1e250e91d99d0d81121d9080d1471536f5ff3f9d3b48266426c43de95799",
+    "updateId": "122064add2ca9fcc741c61bda7385b2d2ebc58b486f22a7d4c395433c54ecf54288e",
     "action": "refused cross-party sign",
     "outcome": "failed",
     "error": "refused: session party continuum-buyer-mock::1220b982c704c853a6497721ad46bd15bbb68bb46123603e380b1ffe26ccd3d5abd8 cannot act as another party"
@@ -86,7 +176,7 @@
     "custodianName": "Fireblocks — GP Treasury",
     "party": "continuum-gp-mock::1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e",
     "keyFingerprint": "1220ed0f8784166e0abfff51a9aff9ba259d8c028ed3b843ec1b3a58eea33ecf134e",
-    "updateId": "1220f2f1c8114e1d354673bde9f0cddbff177794265cf59cea6b5222e02d67e825b9",
+    "updateId": "1220ed65439a5b73fb92fc05954c74aa929a01fb22de78731fac828ddcc8daba41ad",
     "action": "Close",
     "outcome": "signed"
   }

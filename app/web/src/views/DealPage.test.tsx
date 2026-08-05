@@ -15,33 +15,35 @@ const stateOf = (stages: ReturnType<typeof deriveStages>) =>
   Object.fromEntries(stages.map((s) => [s.label, s.state]));
 
 describe('deriveStages', () => {
-  it('LPAC Consent is the first stage (ILPA order: consent blesses the process before it runs)', () => {
+  it('Valuation leads, the Auction derives the price, and LPAC Consent follows lead selection', () => {
     const stages = deriveStages(null, false, false);
-    expect(stages[0].label).toBe('LPAC Consent');
-    expect(stages[1].label).toBe('Valuation');
+    expect(stages[0].label).toBe('Valuation');
+    expect(stages[1].label).toBe('Auction');
+    expect(stages[2].label).toBe('LPAC Consent');
   });
 
-  it('no deal → LPAC Consent active, everything else future', () => {
+  it('no deal → Valuation active, everything else future', () => {
     const s = stateOf(deriveStages(null, false, false));
-    expect(s['LPAC Consent']).toBe('active');
-    expect(s.Valuation).toBe('future');
+    expect(s.Valuation).toBe('active');
+    expect(s.Auction).toBe('future');
     expect(s.Close).toBe('future');
   });
 
-  it('consented but no valuation → LPAC Consent done, Valuation active', () => {
-    const s = stateOf(deriveStages(deal({ cv: 'x', stage: 'Consented' }), false, false));
-    expect(s['LPAC Consent']).toBe('done');
-    expect(s.Valuation).toBe('active');
-    expect(s.Auction).toBe('future');
+  it('valuation anchored, no clearing yet → Auction active (price still being derived)', () => {
+    const s = stateOf(deriveStages(deal({ cv: 'x', stage: 'Bidding' }), false, true));
+    expect(s.Valuation).toBe('done');
+    expect(s.Auction).toBe('active');
+    expect(s['LPAC Consent']).toBe('future');
   });
 
-  it('valuation present but not consented → LPAC Consent active, Valuation done (stages are independent)', () => {
-    const s = stateOf(deriveStages(deal({ cv: 'x', stage: 'Setup' }), false, true));
+  it('lead selected (derived price on the deal) but not consented → LPAC Consent active', () => {
+    const s = stateOf(deriveStages(deal({ cv: 'x', stage: 'LeadSelected', clearingPrice: '0.96' }), false, true));
     expect(s.Valuation).toBe('done');
+    expect(s.Auction).toBe('done');
     expect(s['LPAC Consent']).toBe('active');
   });
 
-  it('consented + valuation + clearing price → Auction done, Elections active', () => {
+  it('consented + valuation + derived clearing price → Elections active', () => {
     const s = stateOf(deriveStages(deal({ cv: 'x', stage: 'Consented', clearingPrice: '0.96' }), false, true));
     expect(s['LPAC Consent']).toBe('done');
     expect(s.Valuation).toBe('done');
@@ -138,10 +140,14 @@ describe('DealPage shell', () => {
     expect(screen.getByTestId('kpi-row')).toBeTruthy();
     expect(screen.getByRole('tab', { name: /Overview/ })).toBeTruthy();
     expect(screen.getByRole('tab', { name: /Auction & Elections/ })).toBeTruthy();
-    // No deal yet → LPAC Consent is the active lifecycle stage (ILPA order).
-    await waitFor(() =>
-      expect(screen.getAllByText('LPAC Consent')[0].closest('li')?.getAttribute('aria-current')).toBe('step'),
-    );
+    // No deal yet → Valuation is the active lifecycle stage (auction order: the
+    // valuation anchors before the sealed-bid auction derives the price). The label
+    // also names a tab, so read it from inside the stepper.
+    await waitFor(() => {
+      const stepper = screen.getAllByTestId('lifecycle-stepper')[0];
+      const li = Array.from(stepper.querySelectorAll('li')).find((el) => el.textContent?.includes('Valuation'));
+      expect(li?.getAttribute('aria-current')).toBe('step');
+    });
     // Pending KPI placeholders show before any stage completes. The 'Winning bid' tile
     // was deleted globally (vanity derivation), so only Clearing price is Pending Auction.
     await waitFor(() => expect(screen.getByText('— Pending Auction')).toBeTruthy(), { timeout: 2500 });

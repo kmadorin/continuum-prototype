@@ -4,7 +4,7 @@ import Daml.Script
 import DA.Date (date, Month(Jun))
 import Continuum.Issuance
 import Continuum.Valuation
-import Continuum.Auction (AuctionCertificate(..))
+import Continuum.Auction (AuctionCertificate(..), tabulationHash)
 import Continuum.Consent (LPACConsent(..))
 import Continuum.Document (hashOf)
 
@@ -22,9 +22,15 @@ issuanceBasisValidates = do
   fo <- submit fair do
     createCmd FairnessOpinion with
       provider = fair; gp; lpac = lpac; dealId = "D1"; fairLow = 0.92; fairHigh = 1.0; opinionDate = asOf; contentHash = hashOf "f"
-  ac <- submit gp do
+  lead <- allocateParty "LeadBuyer"
+  now <- getTime
+  ac <- submitMulti [gp, lpac] [] do
     createCmd AuctionCertificate with
-      gp; lpac = lpac; dealId = "D1"; clearingPct = 0.96; leadBuyer = gp; bidTabulationHash = hashOf "b"
+      gp; lpac = lpac; dealId = "D1"; clearingPct = 0.96; leadBuyer = lead
+      bidCount = 3; bidLow = 0.91; bidHigh = 0.96
+      leadWasHighest = True; justification = None
+      bidTabulationHash = tabulationHash "D1" [(lead, 0.96, 20000000.0)]
+      selectedAt = now
   lc <- submit lpac do
     createCmd LPACConsent with
       gp; lpac = lpac; dealId = "D1"; recusals = []; granted = True

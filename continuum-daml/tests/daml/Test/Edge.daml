@@ -27,14 +27,14 @@ zeroNegativeRejected = do
     createCmd RegistryHolding with admin = gp; owner = buyer; instId = usdcId; amount = 0.0; locked = False; meta_ = TextMap.empty
   -- zero-capacity bid rejected (ensure capacity > 0)
   submitMustFail buyer do
-    createCmd SealedBid with gp; buyer; dealId = "D"; pctOfNav = 0.96; capacity = 0.0
+    createCmd SealedBid with gp; buyer; dealId = "D"; pctOfNav = 0.96; capacity = 0.0; salt = "d/b"
 
 -- 8.11: GP self-dealing guard — the GP cannot bid on its own deal.
 gpSelfDealingRejected : Script ()
 gpSelfDealingRejected = do
   gp <- allocateParty "GP"
   submitMustFail gp do
-    createCmd SealedBid with gp; buyer = gp; dealId = "D"; pctOfNav = 0.96; capacity = 1000000.0
+    createCmd SealedBid with gp; buyer = gp; dealId = "D"; pctOfNav = 0.96; capacity = 1000000.0; salt = "d/gp"
 
 -- 8.4: all-roll (sell = 0) does not divide by zero; buyers unaffected.
 allRollNoDivZero : Script ()

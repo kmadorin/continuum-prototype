@@ -2,24 +2,483 @@ module Test.Auction where
 
 import Daml.Script
 import DA.Assert ((===))
+import DA.Foldable (forA_)
+import DA.List (head)
+import DA.Time (addRelTime, microseconds, seconds)
 import Continuum.Auction
-import Continuum.Document (hashOf)
+import Continuum.Clearing (roundDollar)
+import Continuum.Deal (ApplyAuctionResult(..), ContinuationDeal(..), OpenBidding(..), mkDeal)
+import Continuum.Scenario (runAuction)
 
-leadSetsClearingPrice : Script ()
-leadSetsClearingPrice = do
+data Fixture = Fixture with
+  gp   : Party
+  lpac : Party
+  b1   : Party
+  b2   : Party
+  b3   : Party
+
+mkFixture : Script Fixture
+mkFixture = do
   gp   <- allocateParty "GP"
   lpac <- allocateParty "LPAC"
-  b1 <- allocateParty "B1"
-  b2 <- allocateParty "B2"
-  bid1 <- submit b1 do createCmd SealedBid with gp; buyer = b1; dealId = "D1"; pctOfNav = 0.96; capacity = 20000000.0
-  bid2 <- submit b2 do createCmd SealedBid with gp; buyer = b2; dealId = "D1"; pctOfNav = 0.95; capacity = 10000000.0
-  -- GP tabulates from the disclosed bids (sealed contracts have no GP stakeholder)
-  Some d1 <- queryDisclosure b1 bid1
-  Some d2 <- queryDisclosure b2 bid2
-  cert <- submit (actAs gp <> disclose d1 <> disclose d2) do
+  b1   <- allocateParty "B1"
+  b2   <- allocateParty "B2"
+  b3   <- allocateParty "B3"
+  pure Fixture with gp; lpac; b1; b2; b3
+
+-- The canonical book: B1 wins on price, B3 is the lowball that gives the spread depth.
+book : Fixture -> [(Party, Decimal, Decimal)]
+book f =
+  [ (f.b1, 0.96, 20000000.0)
+  , (f.b2, 0.94, 12000000.0)
+  , (f.b3, 0.91,  8000000.0)
+  ]
+
+-- The defect this whole change exists to close: before, the GP could conjure a
+-- certificate asserting any price at all. Now the certificate is signatory gp+lpac
+-- and only SealedBook.SelectLead can mint one, so a bare create has no authority.
+certNotForgeable : Script ()
+certNotForgeable = do
+  f <- mkFixture
+  now <- getTime
+  submitMustFail f.gp do
     createCmd AuctionCertificate with
-      gp; lpac; dealId = "D1"; clearingPct = 0.96; leadBuyer = b1
-      bidTabulationHash = hashOf "b1:0.96;b2:0.95"
-  Some c <- queryContractId gp cert
+      gp = f.gp; lpac = f.lpac; dealId = "D1"
+      clearingPct = 0.99; leadBuyer = f.b1
+      bidCount = 3; bidLow = 0.99; bidHigh = 0.99
+      leadWasHighest = True; justification = None
+      bidTabulationHash = hashOfNothing; selectedAt = now
+  where hashOfNothing = tabulationHash "D1" []
+
+-- The price is READ off the winning bid, and the certificate carries the ILPA
+-- disclosure package: count, anonymized spread, whether the lead was the best bid.
+leadSetsClearingPrice : Script ()
+leadSetsClearingPrice = do
+  f <- mkFixture
+  cert <- runAuction f.gp f.lpac "D1" (book f) f.b1 None
+  Some c <- queryContractId f.gp cert
+  c.clearingPct === 0.96          -- B1's own bid, not a number anyone typed
+  c.leadBuyer === f.b1
+  c.bidCount === 3
+  c.bidLow === 0.91
+  c.bidHigh === 0.96
+  c.leadWasHighest === True
+  -- the tabulation digest covers the full book and is order-independent
+  c.bidTabulationHash === tabulationHash "D1"
+    [ (f.b1, 0.96, 20000000.0), (f.b3, 0.91, 8000000.0), (f.b2, 0.94, 12000000.0) ]
+
+-- The GP keeps the discretion the domain actually gives it (a lower bid can win on
+-- certainty of close or capacity) but must put a reason on the record.
+-- ILPA p.7: LPs receive "the justification as to why the 'winning bid' was selected".
+nonMaxLeadNeedsJustification : Script ()
+nonMaxLeadNeedsJustification = do
+  f <- mkFixture
+  cert <- runAuction f.gp f.lpac "D1" (book f) f.b2
+            (Some "B2 funds without a financing contingency; B1's bid was conditional")
+  Some c <- queryContractId f.gp cert
+  c.clearingPct === 0.94
+  c.leadBuyer === f.b2
+  c.leadWasHighest === False
+  c.bidHigh === 0.96              -- the passed-over bid is on the record
+
+nonMaxLeadWithoutJustificationFails : Script ()
+nonMaxLeadWithoutJustificationFails = do
+  f <- mkFixture
+  -- runAuction submits SelectLead itself, so drive the tail by hand to assert failure
+  now <- getTime
+  let deadline = addRelTime now (seconds 60)
+      bids = book f
+  sol <- submit f.gp do
+    createCmd Solicitation with
+      gp = f.gp; lpac = f.lpac; dealId = "D1"; bidDeadline = deadline; revealDeadline = addRelTime deadline (seconds 600)
+      finalists = [f.b1, f.b2, f.b3]; minBids = 3
+  filed <- forA bids \(b, pct, cap) -> do
+    sb <- submit b do
+      createCmd SealedBid with
+        gp = f.gp; buyer = b; dealId = "D1"; pctOfNav = pct; capacity = cap
+        salt = partyToText b
+    mk <- submit b do
+      exerciseCmd sol FileBid with
+        buyer = b; commitHash = commitOf "D1" b pct cap (partyToText b)
+    pure (b, sb, mk)
+  passTime (seconds 120)
+  prop <- submit f.gp do
+    exerciseCmd sol CloseBidding with markerCids = [ m | (_, _, m) <- filed ]
+  bookCid <- submit f.lpac do exerciseCmd prop AttestSeal
+  revealed <- forA filed \(b, sb, _) -> do
+    invs <- query @RevealInvite b
+    let (invCid, _) = head [ i | i@(_, iv) <- invs, iv.buyer == b ]
+    r <- submit b do exerciseCmd sb Reveal with inviteCid = invCid
+    pure (b, r)
+  let leadCid = head [ r | (b, r) <- revealed, b == f.b2 ]
+  -- B2 is not the best bid and carries no reason: refused
+  submitMustFail f.gp do
+    exerciseCmd bookCid SelectLead with
+      revealedCids = map snd revealed; leadCid; justification = None
+  submitMustFail f.gp do
+    exerciseCmd bookCid SelectLead with
+      revealedCids = map snd revealed; leadCid; justification = Some ""
+
+-- A partial book would let the GP hide the bids it passed over, so the revealed set
+-- must match the roster the LPAC attested to, exactly.
+incompleteBookRejected : Script ()
+incompleteBookRejected = do
+  f <- mkFixture
+  now <- getTime
+  let deadline = addRelTime now (seconds 60)
+  sol <- submit f.gp do
+    createCmd Solicitation with
+      gp = f.gp; lpac = f.lpac; dealId = "D1"; bidDeadline = deadline; revealDeadline = addRelTime deadline (seconds 600)
+      finalists = [f.b1, f.b2, f.b3]; minBids = 3
+  filed <- forA (book f) \(b, pct, cap) -> do
+    sb <- submit b do
+      createCmd SealedBid with
+        gp = f.gp; buyer = b; dealId = "D1"; pctOfNav = pct; capacity = cap
+        salt = partyToText b
+    mk <- submit b do
+      exerciseCmd sol FileBid with
+        buyer = b; commitHash = commitOf "D1" b pct cap (partyToText b)
+    pure (b, sb, mk)
+  passTime (seconds 120)
+  prop <- submit f.gp do
+    exerciseCmd sol CloseBidding with markerCids = [ m | (_, _, m) <- filed ]
+  bookCid <- submit f.lpac do exerciseCmd prop AttestSeal
+  revealed <- forA filed \(b, sb, _) -> do
+    invs <- query @RevealInvite b
+    let (invCid, _) = head [ i | i@(_, iv) <- invs, iv.buyer == b ]
+    r <- submit b do exerciseCmd sb Reveal with inviteCid = invCid
+    pure (b, r)
+  let leadCid = head [ r | (b, r) <- revealed, b == f.b1 ]
+      dropped = [ r | (b, r) <- revealed, b /= f.b3 ]
+  submitMustFail f.gp do
+    exerciseCmd bookCid SelectLead with
+      revealedCids = dropped; leadCid; justification = None
+
+-- A lead is selected once: the book is consumed by SelectLead.
+noReselection : Script ()
+noReselection = do
+  f <- mkFixture
+  _ <- runAuction f.gp f.lpac "D1" (book f) f.b1 None
+  books <- query @SealedBook f.gp
+  books === []
+
+-- Runs the auction and spends the allocation ticket over the whole book.
+allocateBook : Fixture -> Decimal -> Script [ContractId BuyerAllocation]
+allocateBook f sellNav = do
+  cert <- runAuction f.gp f.lpac "D1" (book f) f.b1 None
+  revealed <- query @RevealedBid f.gp
+  tickets <- query @AllocationTicket f.gp
+  let (ticket, _) = head tickets
+  submit f.gp do
+    exerciseCmd ticket Allocate with
+      certCid = cert; revealedCids = map fst revealed
+      included = [f.b1, f.b2, f.b3]; sellNav; exclusionNote = None
+
+-- Matrix 3.1: a single clearing price, syndicate MFN. B3 bid 0.91 and B2 bid 0.94,
+-- but both are filled at B1's 0.96 -- your own bid buys you an allocation, not a price.
+syndicatePaysTheLeadPrice : Script ()
+syndicatePaysTheLeadPrice = do
+  f <- mkFixture
+  allocs <- allocateBook f 30000000.0
+  fills <- forA allocs \a -> do
+    Some x <- queryContractId f.gp a
+    pure x
+  forA_ fills \x -> x.clearingPct === 0.96
+  -- the lead absorbs to capacity first, the syndicate splits the overflow
+  let navOf p = head [ x.navFilled | x <- fills, x.buyer == p ]
+  navOf f.b1 === 20000000.0
+  sum (map (.navFilled) fills) === 30000000.0   -- conservation is exact
+  forA_ fills \x -> x.units === roundDollar (0.96 * x.navFilled)
+
+-- The digest on the certificate is a commitment, so a doctored book is refused.
+allocationMustMatchCertifiedBook : Script ()
+allocationMustMatchCertifiedBook = do
+  f <- mkFixture
+  cert <- runAuction f.gp f.lpac "D1" (book f) f.b1 None
+  revealed <- query @RevealedBid f.gp
+  tickets <- query @AllocationTicket f.gp
+  let (ticket, _) = head tickets
+      short = take 2 (map fst revealed)
+  submitMustFail f.gp do
+    exerciseCmd ticket Allocate with
+      certCid = cert; revealedCids = short
+      included = [f.b1, f.b2]; sellNav = 30000000.0; exclusionNote = None
+
+-- Discretion over who gets in is real, but the lead cannot be squeezed out and a
+-- silent exclusion is refused.
+exclusionsAreConstrained : Script ()
+exclusionsAreConstrained = do
+  f <- mkFixture
+  cert <- runAuction f.gp f.lpac "D1" (book f) f.b1 None
+  revealed <- query @RevealedBid f.gp
+  tickets <- query @AllocationTicket f.gp
+  let (ticket, _) = head tickets
+      allCids = map fst revealed
+  -- dropping B3 without a reason: refused
+  submitMustFail f.gp do
+    exerciseCmd ticket Allocate with
+      certCid = cert; revealedCids = allCids
+      included = [f.b1, f.b2]; sellNav = 30000000.0; exclusionNote = None
+  -- excluding the lead: refused outright, reason or not
+  submitMustFail f.gp do
+    exerciseCmd ticket Allocate with
+      certCid = cert; revealedCids = allCids
+      included = [f.b2, f.b3]; sellNav = 15000000.0
+      exclusionNote = Some "lead dropped"
+  -- dropping B3 with a recorded reason: allowed
+  _ <- submit f.gp do
+    exerciseCmd ticket Allocate with
+      certCid = cert; revealedCids = allCids
+      included = [f.b1, f.b2]; sellNav = 30000000.0
+      exclusionNote = Some "B3 failed KYC before signing"
+  pure ()
+
+-- The ticket is spent once, so a second run cannot contradict the first.
+noDoubleAllocation : Script ()
+noDoubleAllocation = do
+  f <- mkFixture
+  _ <- allocateBook f 30000000.0
+  tickets <- query @AllocationTicket f.gp
+  tickets === []
+
+-- 1.2 / 8.8: the bid window is a hard boundary. `FileBid` asserts `now < bidDeadline`,
+-- so a bid filed AT the deadline is already late. Both sides are tested: the last
+-- instant before is accepted, the deadline instant itself is refused.
+lateBidRejectedAtBoundary : Script ()
+lateBidRejectedAtBoundary = do
+  f <- mkFixture
+  t0 <- getTime
+  let deadline = addRelTime t0 (seconds 60)
+  sol <- submit f.gp do
+    createCmd Solicitation with
+      gp = f.gp; lpac = f.lpac; dealId = "D1"; bidDeadline = deadline; revealDeadline = addRelTime deadline (seconds 600)
+      finalists = [f.b1, f.b2, f.b3]; minBids = 3
+  -- one microsecond before the deadline: accepted
+  setTime (addRelTime deadline (microseconds (-1)))
+  _ <- submit f.b1 do
+    exerciseCmd sol FileBid with
+      buyer = f.b1; commitHash = commitOf "D1" f.b1 0.96 20000000.0 "s"
+  -- AT the deadline: refused (the assert is strict `<`)
+  setTime deadline
+  submitMustFail f.b2 do
+    exerciseCmd sol FileBid with
+      buyer = f.b2; commitHash = commitOf "D1" f.b2 0.94 12000000.0 "s"
+  -- and well past it: still refused
+  setTime (addRelTime deadline (seconds 30))
+  submitMustFail f.b3 do
+    exerciseCmd sol FileBid with
+      buyer = f.b3; commitHash = commitOf "D1" f.b3 0.91 8000000.0 "s"
+
+-- 8.9: two markers from the same bidder cannot both enter the sealed roster --
+-- otherwise a bidder could pad the book and inflate the "number of bids" the LPAC
+-- and the LPs are entitled to.
+duplicateBidderRejected : Script ()
+duplicateBidderRejected = do
+  f <- mkFixture
+  t0 <- getTime
+  let deadline = addRelTime t0 (seconds 60)
+  sol <- submit f.gp do
+    createCmd Solicitation with
+      gp = f.gp; lpac = f.lpac; dealId = "D1"; bidDeadline = deadline; revealDeadline = addRelTime deadline (seconds 600)
+      finalists = [f.b1, f.b2, f.b3]; minBids = 2
+  m1 <- submit f.b1 do
+    exerciseCmd sol FileBid with
+      buyer = f.b1; commitHash = commitOf "D1" f.b1 0.96 20000000.0 "s1"
+  m2 <- submit f.b1 do
+    exerciseCmd sol FileBid with
+      buyer = f.b1; commitHash = commitOf "D1" f.b1 0.95 20000000.0 "s2"
+  passTime (seconds 120)
+  submitMustFail f.gp do exerciseCmd sol CloseBidding with markerCids = [m1, m2]
+
+-- 8.10: the residue rule. Every other test book divides exactly, so the residue
+-- branch never runs. Here the pro-rata thirds do NOT divide evenly, and the leftover
+-- dollars must land on the lead while conservation stays exact.
+roundingResidueGoesToTheLead : Script ()
+roundingResidueGoesToTheLead = do
+  f <- mkFixture
+  -- Lead caps at 1M, two syndicate members hold 3M each. A 6,000,001 pool leaves a
+  -- 5,000,001 overflow to halve -- which does not divide, so the residue rule fires.
+  cert <- runAuction f.gp f.lpac "D1"
+    [ (f.b1, 0.96, 1000000.0), (f.b2, 0.94, 3000000.0), (f.b3, 0.91, 3000000.0) ]
+    f.b1 None
+  revealed <- query @RevealedBid f.gp
+  tickets <- query @AllocationTicket f.gp
+  let (ticket, _) = head tickets
+      pool = 6000001.0
+  allocs <- submit f.gp do
+    exerciseCmd ticket Allocate with
+      certCid = cert; revealedCids = map fst revealed
+      included = [f.b1, f.b2, f.b3]; sellNav = pool; exclusionNote = None
+  fills <- forA allocs \a -> do
+    Some x <- queryContractId f.gp a
+    pure x
+  -- conservation is EXACT despite the indivisible split
+  sum (map (.navFilled) fills) === pool
+  -- Each syndicate member takes half the 5,000,001 overflow. Daml's `round` goes
+  -- half AWAY FROM ZERO (measured: round 2.5 == 3), so 2,500,000.5 rounds UP to
+  -- 2,500,001 each -- together overshooting the pool by a dollar. The residue is
+  -- therefore NEGATIVE and the lead gives one back, landing on 999,999 rather than
+  -- its full 1,000,000 capacity. The pool still ties out to the cent.
+  let navOf p = head [ x.navFilled | x <- fills, x.buyer == p ]
+  navOf f.b2 === 2500001.0
+  navOf f.b3 === 2500001.0
+  navOf f.b1 === 999999.0
+  -- and every fill is still priced at the ONE clearing price
+  forA_ fills \x -> x.units === roundDollar (0.96 * x.navFilled)
+
+-- 1.10: commit-reveal integrity. A buyer cannot seal one price and reveal another --
+-- the commitment filed before the deadline pins the content.
+substitutedBidRejected : Script ()
+substitutedBidRejected = do
+  f <- mkFixture
+  t0 <- getTime
+  let deadline = addRelTime t0 (seconds 60)
+  sol <- submit f.gp do
+    createCmd Solicitation with
+      gp = f.gp; lpac = f.lpac; dealId = "D1"; bidDeadline = deadline; revealDeadline = addRelTime deadline (seconds 600)
+      finalists = [f.b1, f.b2]; minBids = 2
+  -- b1 commits to 0.90 but also prepares a better bid it would rather reveal
+  honest <- submit f.b1 do
+    createCmd SealedBid with
+      gp = f.gp; buyer = f.b1; dealId = "D1"; pctOfNav = 0.90; capacity = 20000000.0
+      salt = "s1"
+  substitute <- submit f.b1 do
+    createCmd SealedBid with
+      gp = f.gp; buyer = f.b1; dealId = "D1"; pctOfNav = 0.99; capacity = 20000000.0
+      salt = "s1"
+  m1 <- submit f.b1 do
+    exerciseCmd sol FileBid with
+      buyer = f.b1; commitHash = commitOf "D1" f.b1 0.90 20000000.0 "s1"
+  _ <- submit f.b2 do
+    createCmd SealedBid with
+      gp = f.gp; buyer = f.b2; dealId = "D1"; pctOfNav = 0.94; capacity = 12000000.0
+      salt = "s2"
+  m2 <- submit f.b2 do
+    exerciseCmd sol FileBid with
+      buyer = f.b2; commitHash = commitOf "D1" f.b2 0.94 12000000.0 "s2"
+  passTime (seconds 120)
+  prop <- submit f.gp do exerciseCmd sol CloseBidding with markerCids = [m1, m2]
+  _ <- submit f.lpac do exerciseCmd prop AttestSeal
+  invs <- query @RevealInvite f.b1
+  let (invCid, _) = head [ i | i@(_, iv) <- invs, iv.buyer == f.b1 ]
+  -- the substituted bid does not match the commitment: refused
+  submitMustFail f.b1 do exerciseCmd substitute Reveal with inviteCid = invCid
+  -- the bid actually committed to reveals fine
+  _ <- submit f.b1 do exerciseCmd honest Reveal with inviteCid = invCid
+  pure ()
+
+-- 3.6: the price is fixed once. A second ApplyAuctionResult cannot reprice the deal.
+repriceAfterSelectionRejected : Script ()
+repriceAfterSelectionRejected = do
+  f <- mkFixture
+  reg <- allocateParty "Regulator"
+  deal0 <- submit f.gp do createCmd (mkDeal f.gp f.lpac reg)
+  t0 <- getTime
+  (deal1, _) <- submit f.gp do
+    exerciseCmd deal0 OpenBidding with
+      bidDeadline = addRelTime t0 (seconds 60)
+      revealDeadline = addRelTime t0 (seconds 600)
+      finalists = [f.b1, f.b2, f.b3]; minBids = 3
+  cert <- runAuction f.gp f.lpac "M1" (book f) f.b1 None
+  deal2 <- submit f.gp do exerciseCmd deal1 ApplyAuctionResult with certCid = cert
+  Some d <- queryContractId f.gp deal2
+  d.clearingPrice === Some 0.96
+  -- a second application is refused: the stage has already left Bidding
+  submitMustFail f.gp do exerciseCmd deal2 ApplyAuctionResult with certCid = cert
+
+-- A finalist that seals a bid and then goes silent used to strand the book: SelectLead
+-- needs the revealed set to equal the roster exactly, and there was no way out but to
+-- re-run the whole auction with round one's prices already visible to the GP. These
+-- cover the escape hatch and, more importantly, its safety property.
+nonRevealerCanBeExcluded : Script ()
+nonRevealerCanBeExcluded = do
+  f <- mkFixture
+  t0 <- getTime
+  let bidDeadline = addRelTime t0 (seconds 60)
+      revealDeadline = addRelTime t0 (seconds 600)
+  sol <- submit f.gp do
+    createCmd Solicitation with
+      gp = f.gp; lpac = f.lpac; dealId = "D1"; bidDeadline; revealDeadline
+      finalists = [f.b1, f.b2, f.b3]; minBids = 3
+  filed <- forA (book f) \(b, pct, cap) -> do
+    sb <- submit b do
+      createCmd SealedBid with
+        gp = f.gp; buyer = b; dealId = "D1"; pctOfNav = pct; capacity = cap
+        salt = partyToText b
+    mk <- submit b do
+      exerciseCmd sol FileBid with
+        buyer = b; commitHash = commitOf "D1" b pct cap (partyToText b)
+    pure (b, sb, mk)
+  passTime (seconds 120)
+  prop <- submit f.gp do
+    exerciseCmd sol CloseBidding with markerCids = [ m | (_, _, m) <- filed ]
+  bookCid <- submit f.lpac do exerciseCmd prop AttestSeal
+  -- b1 and b2 reveal; b3 goes silent
+  revealed <- forA [ x | x@(b, _, _) <- filed, b /= f.b3 ] \(b, sb, _) -> do
+    invs <- query @RevealInvite b
+    let (invCid, _) = head [ i | i@(_, iv) <- invs, iv.buyer == b ]
+    r <- submit b do exerciseCmd sb Reveal with inviteCid = invCid
+    pure (b, r)
+  -- the book cannot be selected on: the roster still names b3
+  let leadCid = head [ r | (b, r) <- revealed, b == f.b1 ]
+  submitMustFail f.gp do
+    exerciseCmd bookCid SelectLead with
+      revealedCids = map snd revealed; leadCid; justification = None
+  -- b3's invite is unconsumed -- that IS the proof it never revealed
+  staleInvs <- query @RevealInvite f.b3
+  let (staleCid, _) = head staleInvs
+  -- but not before the reveal deadline
+  submitMustFail f.gp do
+    exerciseCmd bookCid ExcludeNonRevealers with staleInviteCids = [staleCid]
+  passTime (seconds 700)
+  bookCid2 <- submit f.gp do
+    exerciseCmd bookCid ExcludeNonRevealers with staleInviteCids = [staleCid]
+  -- selection now succeeds on the surviving two, priced off b1's bid
+  cert <- submit f.gp do
+    exerciseCmd bookCid2 SelectLead with
+      revealedCids = map snd revealed; leadCid; justification = None
+  Some c <- queryContractId f.gp cert
   c.clearingPct === 0.96
-  c.leadBuyer === b1
+  c.bidCount === 2
+  -- the exclusion is on the record
+  notices <- query @RevealExclusionNotice f.lpac
+  length notices === 1
+
+-- The safety property that makes exclusion trustworthy: the GP cannot use it to drop a
+-- bid it dislikes. Reveal consumes the invite, so a revealed bidder has no invite left
+-- to hand in -- there is no cid that would let the GP exclude a live price.
+revealedBidCannotBeExcluded : Script ()
+revealedBidCannotBeExcluded = do
+  f <- mkFixture
+  t0 <- getTime
+  let bidDeadline = addRelTime t0 (seconds 60)
+      revealDeadline = addRelTime t0 (seconds 600)
+  sol <- submit f.gp do
+    createCmd Solicitation with
+      gp = f.gp; lpac = f.lpac; dealId = "D1"; bidDeadline; revealDeadline
+      finalists = [f.b1, f.b2, f.b3]; minBids = 3
+  filed <- forA (book f) \(b, pct, cap) -> do
+    sb <- submit b do
+      createCmd SealedBid with
+        gp = f.gp; buyer = b; dealId = "D1"; pctOfNav = pct; capacity = cap
+        salt = partyToText b
+    mk <- submit b do
+      exerciseCmd sol FileBid with
+        buyer = b; commitHash = commitOf "D1" b pct cap (partyToText b)
+    pure (b, sb, mk)
+  passTime (seconds 120)
+  prop <- submit f.gp do
+    exerciseCmd sol CloseBidding with markerCids = [ m | (_, _, m) <- filed ]
+  bookCid <- submit f.lpac do exerciseCmd prop AttestSeal
+  -- EVERYONE reveals, including the high bidder the GP might wish to be rid of
+  forA_ filed \(b, sb, _) -> do
+    invs <- query @RevealInvite b
+    let (invCid, _) = head [ i | i@(_, iv) <- invs, iv.buyer == b ]
+    _ <- submit b do exerciseCmd sb Reveal with inviteCid = invCid
+    pure ()
+  passTime (seconds 700)
+  -- no invites remain anywhere, so there is nothing the GP can supply as proof
+  remaining <- query @RevealInvite f.gp
+  remaining === []
+  submitMustFail f.gp do
+    exerciseCmd bookCid ExcludeNonRevealers with staleInviteCids = []

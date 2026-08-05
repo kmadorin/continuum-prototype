@@ -1,6 +1,113 @@
+-- The auction is the only mechanism that produces a price the GP did not author.
+-- The GP sits on both sides of a continuation deal (it sells from a fund it manages
+-- into a fund it will also manage, earning fees on both), so neither its own NAV mark
+-- nor a fairness opinion it commissions is arm's-length. ILPA: "A competitive process
+-- should be run to ensure a fair price was obtained." CFA Institute (Sept 2025, p.20):
+-- "The lead investor sets the price for all investors."
+--
+-- Hence the invariant this module exists to enforce: `clearingPct` is READ off a
+-- buyer-signed bid contract. No party can type it. The AuctionCertificate is
+-- signatory gp+lpac and is creatable ONLY inside SealedBook.SelectLead, so the mere
+-- existence of a certificate proves the price came from a real bid in an attested book.
 module Continuum.Auction where
 
 import DA.Crypto.Text (BytesHex)
+import DA.Foldable (forA_, maximum, minimum)
+import DA.List (dedup, sort)
+import DA.Optional (fromOptional)
+import DA.Text (intercalate)
+import Continuum.Clearing (BuyerCommit(..), BuyerFill(..), allocateBuyersExact, roundDollar)
+import Continuum.Document (hashOf)
+
+-- | One line of the bid tape. The buyer id makes each line unique; `sort` in
+-- `canonicalBook` then makes the digest independent of the order the GP happens to
+-- pass the contracts in.
+bidLine : Party -> Decimal -> Decimal -> Text
+bidLine buyer pct cap = partyToText buyer <> "|" <> show pct <> "|" <> show cap
+
+-- | Deterministic, order-independent rendering of the FULL revealed book.
+canonicalBook : Text -> [(Party, Decimal, Decimal)] -> Text
+canonicalBook dealId bids =
+  dealId <> "#" <> intercalate ";" (sort [ bidLine b p c | (b, p, c) <- bids ])
+
+-- | The tabulation digest carried by the certificate. Anyone later handed the book
+-- can recompute this and prove the certificate covers exactly those bids.
+tabulationHash : Text -> [(Party, Decimal, Decimal)] -> BytesHex
+tabulationHash dealId bids = hashOf (canonicalBook dealId bids)
+
+-- | Per-bid commitment, filed before the deadline and checked at Reveal. The salt is
+-- load-bearing: prices live on a small grid (0.80-1.00 in cent steps), so an unsalted
+-- digest would be trivially brute-forced by the gp/lpac who observe the marker.
+commitOf : Text -> Party -> Decimal -> Decimal -> Text -> BytesHex
+commitOf dealId buyer pct cap salt =
+  hashOf (dealId <> "|" <> bidLine buyer pct cap <> "|" <> salt)
+
+-- ACT 1 -----------------------------------------------------------------------
+-- | The open bidding window. `minBids` is the GP's competition commitment, fixed
+-- BEFORE any bid is seen and visible to the lpac and the finalists.
+template Solicitation
+  with
+    gp          : Party
+    lpac        : Party
+    dealId      : Text
+    bidDeadline : Time
+    -- After this, a finalist that has still not revealed can be excluded from the
+    -- book. Fixed up front alongside bidDeadline, so the GP commits to both clocks
+    -- before it can see who bid.
+    revealDeadline : Time
+    finalists   : [Party]
+    minBids     : Int
+  where
+    signatory gp
+    observer lpac, finalists
+    ensure gp `notElem` finalists
+        && length (dedup finalists) == length finalists
+        && minBids >= 1
+        && revealDeadline > bidDeadline
+
+    -- A finalist files a timestamped commitment. The amount stays in the
+    -- buyer-only SealedBid; gp/lpac learn only THAT a bid is in.
+    nonconsuming choice FileBid : ContractId BidFiled
+      with buyer : Party; commitHash : BytesHex
+      controller buyer
+      do now <- getTime
+         assertMsg "bid window is closed" (now < bidDeadline)
+         assertMsg "not an invited finalist" (buyer `elem` finalists)
+         create BidFiled with gp; lpac; buyer; dealId; commitHash; filedAt = now
+
+    -- Seals the window. The deadline assert is what stops the GP slamming it shut
+    -- early once the marker count looks convenient.
+    choice CloseBidding : ContractId BookSealProposal
+      with markerCids : [ContractId BidFiled]
+      controller gp
+      do now <- getTime
+         assertMsg "cannot close bidding before the deadline" (now >= bidDeadline)
+         markers <- forA markerCids fetch
+         let bidders = map (.buyer) markers
+         assertMsg "marker belongs to a different deal"
+           (all (\m -> m.dealId == dealId && m.gp == gp) markers)
+         assertMsg "duplicate bidder in the book"
+           (length (dedup bidders) == length bidders)
+         assertMsg "book is thinner than the committed minimum"
+           (length markers >= minBids)
+         create BookSealProposal with
+           gp; lpac; dealId; revealDeadline
+           sealedRoster = [ (m.buyer, m.commitHash) | m <- markers ]
+
+-- ACT 2 -----------------------------------------------------------------------
+-- | Contentless marker: gp + lpac see THAT a bid is in, plus an opaque salted
+-- commitment to its contents.
+template BidFiled
+  with
+    gp         : Party
+    lpac       : Party
+    buyer      : Party
+    dealId     : Text
+    commitHash : BytesHex
+    filedAt    : Time
+  where
+    signatory buyer
+    observer gp, lpac        -- lpac observes so the recusal gate can count bidders
 
 template SealedBid
   with
@@ -9,24 +116,204 @@ template SealedBid
     dealId   : Text
     pctOfNav : Decimal
     capacity : Decimal
+    salt     : Text          -- binds this content to its BidFiled commitment
   where
     signatory buyer            -- sole signatory => peer-blind and GP-blind
     -- GP self-dealing guard (matrix 8.11): the GP cannot bid on its own deal
     ensure pctOfNav > 0.0 && pctOfNav <= 1.0 && capacity > 0.0 && buyer /= gp
+
     choice Withdraw : ()
       controller buyer
       do pure ()
 
-template BidFiled            -- contentless marker: GP + LPAC see THAT a bid is in
+    -- ACT 4: post-deadline unseal. The invite proves the book is already sealed
+    -- (there is no early-reveal path) and pins the revealed content to the
+    -- pre-deadline commitment, so no bid can be substituted after the window.
+    choice Reveal : ContractId RevealedBid
+      with inviteCid : ContractId RevealInvite
+      controller buyer
+      do inv <- fetch inviteCid
+         assertMsg "invite is for a different bidder or deal"
+           (inv.buyer == buyer && inv.dealId == dealId && inv.gp == gp)
+         assertMsg "revealed bid does not match the sealed commitment"
+           (inv.commitHash == commitOf dealId buyer pctOfNav capacity salt)
+         exercise inviteCid ConsumeInvite
+         now <- getTime
+         create RevealedBid with
+           gp; buyer; dealId; pctOfNav; capacity; revealedAt = now
+
+-- | Revealed to the GP only. The lpac deliberately does NOT observe: it receives
+-- the count, the spread and the winner via the certificate (matrix 7.6 -- the
+-- oversight body gets the conflict package, not the bid tape), and recusal needs
+-- bidder identities, which it already has from the attested roster.
+template RevealedBid
   with
-    gp     : Party
-    lpac   : Party
-    buyer  : Party
-    dealId : Text
+    gp         : Party
+    buyer      : Party
+    dealId     : Text
+    pctOfNav   : Decimal
+    capacity   : Decimal
+    revealedAt : Time
   where
     signatory buyer
-    observer gp, lpac        -- lpac observes so the recusal gate can fetch these facts
+    observer gp
+    ensure pctOfNav > 0.0 && pctOfNav <= 1.0 && capacity > 0.0 && buyer /= gp
 
+-- ACT 3 -----------------------------------------------------------------------
+-- | Daml cannot enumerate the ACS, so some party must attest "this roster is the
+-- whole book". The lpac is the one party that observes every BidFiled, so its
+-- client CAN verify the claim before signing. Off-ledger verification, on-ledger
+-- signature -- which is what an oversight body is for.
+template BookSealProposal
+  with
+    gp           : Party
+    lpac         : Party
+    dealId       : Text
+    revealDeadline : Time
+    sealedRoster : [(Party, BytesHex)]
+  where
+    signatory gp
+    observer lpac
+
+    choice AttestSeal : ContractId SealedBook
+      controller lpac
+      do book <- create SealedBook with gp; lpac; dealId; revealDeadline; sealedRoster
+         -- SealedBook is the one-shot selection token and is consumed by SelectLead,
+         -- so the roster also gets a durable home: the recusal gate needs it AFTER
+         -- the lead is picked.
+         create BookAttestation with gp; lpac; dealId; sealedRoster
+         -- per-buyer reveal tickets: a finalist sees only its OWN invite, so the
+         -- bidder count and identities never leak to peers
+         forA_ sealedRoster \(b, h) ->
+           create RevealInvite with gp; lpac; dealId; buyer = b; commitHash = h
+         pure book
+
+    choice RejectSeal : ()
+      with reason : Text
+      controller lpac
+      do assertMsg "a rejection must carry a reason" (reason /= "")
+
+-- | The attested roster, kept alive past SelectLead. Signed by gp AND lpac, so the
+-- recusal gate can no longer be fed a pruned list of bidders -- there is no list
+-- parameter left to prune.
+template BookAttestation
+  with
+    gp           : Party
+    lpac         : Party
+    dealId       : Text
+    sealedRoster : [(Party, BytesHex)]
+  where
+    signatory gp, lpac
+
+template RevealInvite
+  with
+    gp         : Party
+    lpac       : Party
+    buyer      : Party
+    dealId     : Text
+    commitHash : BytesHex
+  where
+    signatory gp, lpac
+    observer buyer
+
+    -- the buyer is an observer, not a signatory, so it cannot `archive` this
+    -- directly; the choice supplies the authority
+    choice ConsumeInvite : ()
+      controller buyer
+      do pure ()
+
+-- ACT 5 -----------------------------------------------------------------------
+-- | Signed by gp AND lpac. Because both signatures are inherited from SealedBook,
+-- SelectLead needs no extra propose-accept round-trip -- and no bare CreateCommand
+-- by any party can forge one. That is what makes the price trustworthy.
+template SealedBook
+  with
+    gp           : Party
+    lpac         : Party
+    dealId       : Text
+    revealDeadline : Time
+    sealedRoster : [(Party, BytesHex)]
+  where
+    signatory gp, lpac
+
+    -- SelectLead needs the revealed set to equal the roster exactly, so one finalist
+    -- going silent would otherwise strand the book -- and the GP's only recourse would
+    -- be to run the auction again, with round one's prices already visible to it.
+    --
+    -- The safety here is structural, not an assertion: `Reveal` CONSUMES the bidder's
+    -- invite, so an invite that still exists after the deadline is on-ledger proof that
+    -- its bidder never revealed. Exclusion demands that proof, which means a revealed
+    -- bid can never be dropped through this door -- there is no invite left to hand in.
+    -- Only silence can be excluded, never a price.
+    choice ExcludeNonRevealers : ContractId SealedBook
+      with staleInviteCids : [ContractId RevealInvite]
+      controller gp
+      do now <- getTime
+         assertMsg "cannot exclude before the reveal deadline" (now >= revealDeadline)
+         assertMsg "nothing to exclude" (not (null staleInviteCids))
+         invs <- forA staleInviteCids fetch
+         assertMsg "invite belongs to a different deal"
+           (all (\i -> i.dealId == dealId && i.gp == gp && i.lpac == lpac) invs)
+         let dropped = dedup (map (.buyer) invs)
+             kept    = filter (\(b, _) -> b `notElem` dropped) sealedRoster
+         assertMsg "those bidders are not in this book"
+           (all (\b -> b `elem` map fst sealedRoster) dropped)
+         assertMsg "cannot exclude the entire book" (not (null kept))
+         -- gp+lpac sign both this book and the invites, so the authority to retire them
+         -- is already in hand; `ConsumeInvite` is the BUYER's door and stays shut here.
+         forA_ staleInviteCids archive
+         create RevealExclusionNotice with
+           gp; lpac; dealId; excluded = dropped; remaining = map fst kept; at = now
+         create this with sealedRoster = kept
+
+    -- Consuming: a lead is selected once. The GP retains the domain-real discretion
+    -- to pick a bid that is not the highest (certainty of close, conditionality,
+    -- capacity), but must then put a reason on the record -- ILPA: LPs receive
+    -- "the justification as to why the 'winning bid' was selected".
+    choice SelectLead : ContractId AuctionCertificate
+      with
+        revealedCids  : [ContractId RevealedBid]
+        leadCid       : ContractId RevealedBid
+        justification : Optional Text
+      controller gp
+      do bids <- forA revealedCids fetch
+         lead <- fetch leadCid
+         let roster = map fst sealedRoster
+             prices = map (.pctOfNav) bids
+             topBid = maximum prices
+             isMax  = lead.pctOfNav == topBid
+         assertMsg "a revealed bid belongs to a different deal"
+           (all (\b -> b.dealId == dealId && b.gp == gp) bids)
+         -- the supplied book IS the attested book: everyone who sealed revealed,
+         -- and nothing extra was smuggled in
+         assertMsg "revealed book does not match the attested sealed roster"
+           (sort (map (.buyer) bids) == sort roster)
+         assertMsg "the nominated lead is not in the revealed book"
+           (leadCid `elem` revealedCids)
+         assertMsg "the GP cannot be the lead bidder" (lead.buyer /= gp)
+         assertMsg "selecting a lead below the best bid requires a justification"
+           (isMax || fromOptional "" justification /= "")
+         now <- getTime
+         -- one-shot allocation right. A separate token rather than a flag on the
+         -- certificate, so the certificate's contract id stays stable for the
+         -- IssuanceBasis that points at it.
+         create AllocationTicket with gp; lpac; dealId
+         create AuctionCertificate with
+           gp; lpac; dealId
+           clearingPct       = lead.pctOfNav        -- READ off the bid, never typed
+           leadBuyer         = lead.buyer
+           bidCount          = length bids
+           bidLow            = minimum prices
+           bidHigh           = topBid
+           leadWasHighest    = isMax
+           justification
+           bidTabulationHash =
+             tabulationHash dealId [ (b.buyer, b.pctOfNav, b.capacity) | b <- bids ]
+           selectedAt        = now
+
+-- | The auction result. ILPA/Mayer Brown: the LPAC and the LPs are entitled to the
+-- number of bids, the anonymized spread, the winning price and the justification --
+-- all of which ride here, while the per-bidder tape does not.
 template AuctionCertificate
   with
     gp                : Party
@@ -34,8 +321,103 @@ template AuctionCertificate
     dealId            : Text
     clearingPct       : Decimal
     leadBuyer         : Party
+    bidCount          : Int
+    bidLow            : Decimal
+    bidHigh           : Decimal
+    leadWasHighest    : Bool
+    justification     : Optional Text
     bidTabulationHash : BytesHex
+    selectedAt        : Time
+  where
+    signatory gp, lpac
+    ensure clearingPct > 0.0 && clearingPct <= 1.0
+        && bidCount >= 1
+        && bidLow <= clearingPct && clearingPct <= bidHigh   -- the price is a book price
+        && leadBuyer /= gp
+        && (leadWasHighest || fromOptional "" justification /= "")
+
+-- | A durable record of who was dropped for not revealing, and when. The LPAC keeps
+-- the ORIGINAL roster on its BookAttestation, so the recusal gate still sees everyone
+-- who bid -- exclusion narrows the selection set, never the conflict disclosure.
+template RevealExclusionNotice
+  with
+    gp        : Party
+    lpac      : Party
+    dealId    : Text
+    excluded  : [Party]
+    remaining : [Party]
+    at        : Time
+  where
+    signatory gp, lpac
+    ensure not (null excluded) && not (null remaining)
+
+-- | The right to allocate the book, spent once. Consuming this is what stops a second
+-- allocation run producing a contradictory set of fills.
+template AllocationTicket
+  with
+    gp     : Party
+    lpac   : Party
+    dealId : Text
+  where
+    signatory gp, lpac
+
+    -- Uniform price is enforced by construction: every fill is priced off the ONE
+    -- clearingPct on the certificate, which is the lead's bid. A syndicate member who
+    -- bid 0.91 still pays 0.96 -- CFA: syndicate investors are "price takers, not
+    -- makers... the price remains uniform for all investors".
+    --
+    -- Who gets in stays the GP's call, because it is in the real world too ("the
+    -- sponsor -- not the lead investor -- ultimately determines which investors
+    -- receive an allocation"). What the ledger pins down is that the lead cannot be
+    -- squeezed out, that any exclusion is recorded, and that the book being allocated
+    -- is the book that was certified.
+    choice Allocate : [ContractId BuyerAllocation]
+      with
+        certCid       : ContractId AuctionCertificate
+        revealedCids  : [ContractId RevealedBid]
+        included      : [Party]
+        sellNav       : Decimal
+        exclusionNote : Optional Text
+      controller gp
+      do c <- fetch certCid
+         assertMsg "certificate is for a different deal"
+           (c.dealId == dealId && c.gp == gp)
+         bids <- forA revealedCids fetch
+         -- the tabulation digest is a commitment: the book handed in now must be the
+         -- book the certificate was cut from
+         assertMsg "supplied book does not match the certified tabulation"
+           (tabulationHash dealId [ (b.buyer, b.pctOfNav, b.capacity) | b <- bids ]
+              == c.bidTabulationHash)
+         assertMsg "the lead cannot be excluded from the allocation"
+           (c.leadBuyer `elem` included)
+         assertMsg "excluding a syndicate member requires a recorded reason"
+           (length included == length bids || fromOptional "" exclusionNote /= "")
+         let commits = [ BuyerCommit b.buyer b.capacity (b.buyer == c.leadBuyer)
+                       | b <- bids, b.buyer `elem` included ]
+         assertMsg "included demand must cover the sell pool"
+           (sum (map (.capacity) commits) >= sellNav)
+         let fills = allocateBuyersExact c.clearingPct sellNav commits
+         assertMsg "allocation must conserve the sell pool"
+           (sum (map (.navFilled) fills) == sellNav)
+         forA fills \f ->
+           create BuyerAllocation with
+             gp; lpac; buyer = f.party; dealId
+             clearingPct = c.clearingPct; navFilled = f.navFilled; units = f.units
+
+-- | A buyer's own fill. It sees only its own (matrix 7.4); the lpac sees all of them
+-- as part of its oversight package.
+template BuyerAllocation
+  with
+    gp          : Party
+    lpac        : Party
+    buyer       : Party
+    dealId      : Text
+    clearingPct : Decimal
+    navFilled   : Decimal
+    units       : Decimal
   where
     signatory gp
-    observer lpac
-    ensure clearingPct > 0.0 && clearingPct <= 1.0
+    observer buyer, lpac
+    -- MFN as a template invariant: there is no way to write down a fill that was
+    -- priced at anything other than the single clearing price.
+    ensure navFilled >= 0.0 && units == roundDollar (clearingPct * navFilled)

@@ -4,6 +4,7 @@ import DA.Date (date, Month(Jan))
 import DA.Time (time)
 import DA.Foldable (forA_)
 import DA.Optional (isSome)
+import Continuum.Auction (AuctionCertificate, Solicitation(..))
 import Continuum.Issuance (IssuanceBasis(..), ValidateIssuance(..))
 import Continuum.Participation (AcceptedParticipation, BurnFor(..), OldFundInterest)
 import Continuum.Registry (ExecDelegation, ExecFor(..), RegistryAllocation, unitId)
@@ -21,7 +22,11 @@ template ContinuationDeal
     regulator        : Party
     room             : [Party]        -- LPs + buyers as observers
     fund             : Text
-    cv               : Text
+    cv               : Text          -- human-readable vehicle name, for display
+    -- The join key every antecedent carries (valuation, fairness, bids, certificate,
+    -- consent, PSA, basis). Deliberately NOT `cv`: the display name is prose and can
+    -- change, while this is the identifier the issuance gate binds on.
+    dealId           : Text
     asset            : Text
     refNav           : Decimal
     electionDeadline : Time
@@ -41,17 +46,41 @@ template ContinuationDeal
 
     -- Record LPAC consent (moves the deal to the Consented stage). lpac-signed:
     -- with real external-party wallets the oversight body itself records consent.
+    -- Gated on LeadSelected so the LPAC waives conflicts against a KNOWN lead and
+    -- price, which is the whole point of the ILPA disclosure package.
     choice RecordConsent : ContractId ContinuationDeal
       controller lpac
-      do assertMsg "terminal" (stage /= Closed && stage /= Broken)
+      do assertMsg "consent follows lead selection" (stage == LeadSelected)
          create this with stage = Consented
 
-    -- Publish the auction clearing price onto the deal.
-    choice SetClearing : ContractId ContinuationDeal
-      with p : Decimal
+    -- Open the bidding window. Setup -> Bidding, and the Solicitation carries the
+    -- GP's competition commitment (deadline + minimum book) fixed before it can see
+    -- a single bid.
+    choice OpenBidding : (ContractId ContinuationDeal, ContractId Solicitation)
+      with
+        bidDeadline    : Time
+        revealDeadline : Time
+        finalists      : [Party]
+        minBids        : Int
       controller gp
-      do assertMsg "terminal" (stage /= Closed && stage /= Broken)
-         create this with clearingPrice = Some p
+      do assertMsg "bidding opens from Setup" (stage == Setup)
+         s <- create Solicitation with
+           gp; lpac; dealId; bidDeadline; revealDeadline; finalists; minBids
+         d <- create this with stage = Bidding
+         pure (d, s)
+
+    -- Replaces SetClearing. The price is READ off the auction certificate, which is
+    -- itself only creatable by SelectLead reading a buyer-signed bid -- so no party
+    -- can put a number on this deal that no counterparty committed cash at.
+    -- (Exercised in the same command batch as SelectLead: one command list is one
+    -- transaction, and Auction cannot import Deal without a cycle.)
+    choice ApplyAuctionResult : ContractId ContinuationDeal
+      with certCid : ContractId AuctionCertificate
+      controller gp
+      do assertMsg "the auction result applies from Bidding" (stage == Bidding)
+         c <- fetch certCid
+         assertMsg "certificate is for a different deal" (c.dealId == dealId && c.gp == gp)
+         create this with clearingPrice = Some c.clearingPct; stage = LeadSelected
 
     -- Open the LP election window. Gated: must be consented AND clearing published
     -- (matrix group 1: LPAC-before-elections, price-before-elections).
@@ -135,6 +164,7 @@ template SettlementReceipt
 mkDeal : Party -> Party -> Party -> ContinuationDeal
 mkDeal gp lpac regulator = ContinuationDeal with
   gp; vehicle = gp; oldFund = gp; lpac; regulator
-  room = []; fund = "Meridian Growth Fund III"; cv = "Meridian CV I"; asset = "Project Atlas"
+  room = []; fund = "Meridian Growth Fund III"; cv = "Meridian CV I"; dealId = "M1"
+  asset = "Project Atlas"
   refNav = 52000000.0; electionDeadline = time (date 1970 Jan 1) 0 0 0
   clearingPrice = None; gpCommitment = 0.0; carryCrystallized = 0.0; stage = Setup

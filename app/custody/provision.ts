@@ -34,6 +34,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const ROLES: Array<{ role: string; tenant: string; custodianName: string }> = [
   { role: 'gp', tenant: 'gp', custodianName: 'Fireblocks — GP Treasury' },
   { role: 'buyer', tenant: 'buyer', custodianName: 'Copper — Northbeam Secondaries' },
+  // Syndicate bidders: buyerB has a signable seat; buyerC is backend-held (headless bid).
+  { role: 'buyerB', tenant: 'buyerB', custodianName: 'Anchorage Digital — Millbrook Capital' },
+  { role: 'buyerC', tenant: 'buyerC', custodianName: 'Zodia Custody — Crestline Partners' },
   { role: 'lpExiting', tenant: 'lpExiting', custodianName: 'Northgate Trust — Calder Family Office' },
   { role: 'lpRolling', tenant: 'lpRolling', custodianName: 'BNY Digital — Hawthorn Pension' },
   { role: 'lpac', tenant: 'lpac', custodianName: 'State Street Digital — LPAC' },

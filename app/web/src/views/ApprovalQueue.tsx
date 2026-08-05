@@ -129,13 +129,16 @@ export function usePendingApprovals(): { items: PendingItem[]; refresh: () => vo
       }
       case 'lpac': {
         const out: PendingItem[] = [];
-        // The deal's RecordConsent step (lpac-controlled) while it is at Setup.
-        if (deal && deal.args.stage === 'Setup') {
+        // The deal's RecordConsent step (lpac-controlled) once the auction has selected
+        // a lead: the ledger gates RecordConsent on stage == LeadSelected (Deal.daml),
+        // so the LPAC consents against a KNOWN lead and derived price — offering it at
+        // Setup would just bounce off the assert.
+        if (deal && deal.args.stage === 'LeadSelected') {
           out.push({
             id: `record-consent:${deal.contractId}`,
             kind: 'Governance',
-            title: 'Record LPAC consent so the room can open elections',
-            terms: [...dealTerms(deal), { label: 'Effect', value: 'Advances the deal Setup → Consented' }],
+            title: 'Record LPAC consent against the selected lead so the room can open elections',
+            terms: [...dealTerms(deal), { label: 'Effect', value: 'Advances the deal LeadSelected → Consented' }],
             approveLabel: 'Approve & Sign consent',
             // Re-read the deal cid AT CLICK TIME. Every ContinuationDeal choice is consuming, so
             // the GP setting the clearing price in another tab rotates the cid this card captured

@@ -39,6 +39,25 @@ allocateBuyers clearing sellPool commits =
         | otherwise = 0.0
   in [ let nav = fillOf c in BuyerFill c.party nav (roundDollar (clearing * nav)) | c <- commits ]
 
+-- Pro-rata syndicate fills are rounded individually, so with two or more syndicate
+-- members their sum can miss the pool by a few dollars. The residue goes to the lead,
+-- which is also the domain-correct place for it: the lead underwrites the deal and
+-- carries scale-back protection. This makes conservation exact and therefore
+-- assertable on-ledger (matrix 8.10).
+allocateBuyersExact : Decimal -> Decimal -> [BuyerCommit] -> [BuyerFill]
+allocateBuyersExact clearing sellPool commits =
+  let fills   = allocateBuyers clearing sellPool commits
+      residue = sellPool - sum (map (.navFilled) fills)
+      leadOf  = case [ c.party | c <- commits, c.isLead ] of
+                  (p :: _) -> Some p
+                  []       -> None
+      bump f
+        | Some f.party == leadOf =
+            let nav = f.navFilled + residue
+            in BuyerFill f.party nav (roundDollar (clearing * nav))
+        | otherwise = f
+  in map bump fills
+
 -- Close asserts `not (undersubscribed r)` (matrix 4.4: never force sellers to roll).
 undersubscribed : ClearingResult -> Bool
 undersubscribed r = r.demand < r.sellNav

@@ -1,7 +1,7 @@
 module Continuum.Consent where
 
 import DA.List (dedup)
-import Continuum.Auction (BidFiled(..))
+import Continuum.Auction (BookAttestation)
 
 template LPACConsentRequest
   with
@@ -14,11 +14,16 @@ template LPACConsentRequest
     signatory gp
     observer lpac
     -- LPAC grants only if every roster member that on-ledger DID bid is recused.
+    -- The bidder set comes from the gp+lpac-signed BookAttestation rather than a
+    -- caller-supplied list of markers, so a conflicted member can no longer be
+    -- hidden by simply omitting their marker (ILPA p.7 #5, p.8).
     choice Grant : ContractId LPACConsent
-      with bidMarkerCids : [ContractId BidFiled]
+      with bookCid : ContractId BookAttestation
       controller lpac
-      do markers <- forA bidMarkerCids fetch
-         let bidders    = dedup (map (.buyer) markers)
+      do book <- fetch bookCid
+         assertMsg "attestation is for a different deal"
+           (book.dealId == dealId && book.gp == gp)
+         let bidders    = dedup (map fst book.sealedRoster)
              conflicted = filter (`elem` bidders) memberRoster
          assertMsg "recusals must cover every bidding LPAC member"
            (all (`elem` recusals) conflicted)
