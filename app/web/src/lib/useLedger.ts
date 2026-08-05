@@ -228,6 +228,26 @@ export function useLedger() {
       reads,
       /** This role's OWN per-party ACS projection for `templateSuffix`. */
       myAcs: (templateSuffix: string) => reads.activeContracts(me, { templateId: templateSuffix }),
+      /**
+       * ONE full-ACS read, sliced locally per suffix. `activeContracts` sends a WildcardFilter
+       * and filters by template suffix client-side (see ledger-client), so N `myAcs(suffix)`
+       * calls in one `Promise.all` were N identical full-ACS downloads over the wire — the
+       * backend's per-party read cache collapsed them upstream, but every payload still
+       * crossed browser↔backend. Same inputs, same outputs (same `endsWith` match, same
+       * order), one transfer.
+       *
+       * NOT wired into every fan-out poll tick yet: several view test suites (DealPage,
+       * LPAC, personas.test.tsx's Advisor/Buyer/ExitingLP/RollingLP smoke tests) mock
+       * `reads.activeContracts` by routing on the per-call `opts.templateId`, which this call
+       * shape doesn't supply (it reads unfiltered). Converting those call sites would have
+       * required editing those tests to route differently, which changes the assertion, not
+       * just the plumbing — left as `myAcs` there. Safe to use anywhere a poll tick's mock
+       * doesn't discriminate by template (e.g. `mockResolvedValue([...])` for the whole tick).
+       */
+      myAcsMany: async (suffixes: string[]): Promise<ActiveContract[][]> => {
+        const all = await reads.activeContracts(me);
+        return suffixes.map((s) => all.filter((c) => c.templateId?.endsWith(s)));
+      },
       /** Another party's projection (backend forces the session party, so honest). */
       acsOf: (p: string, templateSuffix: string) =>
         reads.activeContracts(p, { templateId: templateSuffix }),
