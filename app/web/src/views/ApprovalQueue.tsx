@@ -137,11 +137,19 @@ export function usePendingApprovals(): { items: PendingItem[]; refresh: () => vo
             title: 'Record LPAC consent so the room can open elections',
             terms: [...dealTerms(deal), { label: 'Effect', value: 'Advances the deal Setup → Consented' }],
             approveLabel: 'Approve & Sign consent',
-            approve: () =>
-              L.submit(
-                [{ ExerciseCommand: { templateId: T.deal, contractId: deal.contractId, choice: 'RecordConsent', choiceArgument: {} } }],
+            // Re-read the deal cid AT CLICK TIME. Every ContinuationDeal choice is consuming, so
+            // the GP setting the clearing price in another tab rotates the cid this card captured
+            // when it was built — a 5-party race a single-driver rehearsal never hits, which
+            // answers the officer's click with CONTRACT_NOT_FOUND. Advisor already re-reads for
+            // exactly this reason (currentDealCid); the queue did not.
+            approve: async () => {
+              const current =
+                (await L.myAcs(R.deal)).find((c) => c.args.cv === DEMO.cv) ?? deal;
+              return L.submit(
+                [{ ExerciseCommand: { templateId: T.deal, contractId: current.contractId, choice: 'RecordConsent', choiceArgument: {} } }],
                 R.deal,
-              ),
+              );
+            },
           });
         }
         // A pending LPACConsentRequest addressed to this LPAC (gp-signed).

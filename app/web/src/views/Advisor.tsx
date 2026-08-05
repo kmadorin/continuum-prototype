@@ -51,6 +51,18 @@ const ELECTIONS = {
       </>
     ),
   },
+  // `OpenElections` asserts `stage == Consented` (Deal.daml:60). The button used to enable on the
+  // clearing price alone, so pre-consent it looked live and answered a click with a raw ledger
+  // error toast. Same precondition, one source of truth.
+  awaitingConsent: {
+    label: 'Awaiting LPAC consent',
+    hint: (
+      <>
+        The clearing price is set. Elections open once the LPAC records consent from its Approval queue —
+        the deal must reach <span className="mono">Consented</span> first (Deal.daml asserts it).
+      </>
+    ),
+  },
 } as const;
 
 export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = {}) {
@@ -82,7 +94,7 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
   // the stepper reflects real on-ledger state, not local flags.
   const refresh = async (alive: () => boolean = () => true) => {
     const forDeal = (c: ActiveContract) => c.args.dealId === DEAL_ID;
-    const [d, factory, cert, psa, basis, allocs, valuation, opinion, consent, interestOffer, receiptC, delegProps, delegs, accParts] =
+    const [d, factory, cert, psa, basis, allocs, valuation, opinion, consent, interestOffer, interest, receiptC, delegProps, delegs, accParts] =
       await L.myAcsMany([
         R.deal,
         R.factory,
@@ -94,6 +106,9 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
         R.opinion,
         R.consent,
         R.interestOffer,
+        // The ACCEPTED interest too: OFI_Accept consumes the offer, so the offer alone cannot
+        // tell "not yet offered" from "already accepted" (see have.interest* below).
+        R.interest,
         R.receipt,
         // These three were never read, so five ceremony rows were hardcoded done={false}: the
         // GP could not tell a signed step from an unsigned one and re-clicking duplicated the
@@ -126,8 +141,16 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
       opinion: !!opC,
       // Consent counts only when the LPAC actually GRANTED it (not merely present).
       consent: !!consC && (consC.args.granted as boolean) !== false,
-      interestExiting: !!pick(interestOffer, (c) => c.args.lp === counter.lpExiting),
-      interestRolling: !!pick(interestOffer, (c) => c.args.lp === counter.lpRolling),
+      // Offer-OR-accepted, exactly like the delegation rows above: OFI_Accept CONSUMES the
+      // OldFundInterestOffer (Participation.daml), so reading only the offer made these rows
+      // re-arm the moment the LP accepted — and a re-click filed a duplicate offer, putting a
+      // phantom approval card in that LP's queue mid-ceremony.
+      interestExiting:
+        !!pick(interestOffer, (c) => c.args.lp === counter.lpExiting) ||
+        !!pick(interest, (c) => c.args.lp === counter.lpExiting),
+      interestRolling:
+        !!pick(interestOffer, (c) => c.args.lp === counter.lpRolling) ||
+        !!pick(interest, (c) => c.args.lp === counter.lpRolling),
       // ExecDelegation{Proposal} and AcceptedParticipation carry no dealId (Registry.daml:138-158,
       // Participation.daml:40-45), so party is the only key available — they are standing
       // authority, not per-deal. Good enough to stop the double-sign; see the epoch notes.
@@ -157,7 +180,13 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
   // One phase drives the elections button label, its hint, and whether it is live — the three
   // used to branch separately on the same state, so the hint kept demanding a consent and a
   // price the deal already had (including after the close, with the button still enabled).
-  const electionPhase = settled ? 'settled' : stage === 'Electing' ? 'open' : 'ready';
+  const electionPhase = settled
+    ? 'settled'
+    : stage === 'Electing'
+      ? 'open'
+      : stage === 'Consented'
+        ? 'ready'
+        : 'awaitingConsent';
 
   // ── deal lifecycle ──────────────────────────────────────────────────────────
   const openRoom = () =>
@@ -422,7 +451,7 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
       return 'Close signed — one atomic transaction moved every leg and produced the settlement receipt.';
     });
 
-  // The four LIVE gate checks — each reads this deal's on-chain state; the fact
+  // The LIVE gate checks — each reads this deal's on-chain state; the fact
   // strings carry the anchored proof (sha256 / clearing %) when observed.
   const ceremonyChecks: GateCheck[] = [
     {
@@ -448,6 +477,16 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
       label: 'Auction certificate',
       ok: !!have.cert,
       fact: `clearing ${facts.clearingPct != null ? Math.round(facts.clearingPct * 100) : Math.round(Number(DEMO.clearingPct) * 100)}% of NAV`,
+    },
+    // The four artifact proofs are what the BASIS validates; the Close additionally asserts the
+    // deal itself reached Consented/Electing (Deal.daml:77). Without this row the gate could sit
+    // fully green with "Issue units" enabled while the ledger rejected the submit — the four
+    // documents can all be signed while the four-eyes release is still pending.
+    {
+      key: 'stage',
+      label: 'Deal consented on-ledger',
+      ok: stage === 'Consented' || stage === 'Electing' || stage === 'Closed',
+      fact: stage ? `deal at ${stage}` : 'no deal open',
     },
   ];
 
