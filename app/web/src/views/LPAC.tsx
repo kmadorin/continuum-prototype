@@ -14,7 +14,6 @@
 // only reviews/verifies it. Reads (its scoped oversight window): the deal,
 // SettlementReceipt, FairnessDisclosure.
 import { useState } from 'react';
-import { Check } from 'lucide-react';
 import type { ActiveContract } from '../../../ledger-client/src/types';
 import { useLedger, T, R, counter, DEAL_ID, DEMO, shortParty } from '../lib/useLedger';
 import { useSession } from '../state/WalletSession';
@@ -201,7 +200,15 @@ export default function LPAC({ embedded }: { embedded?: LpacSection[] } = {}) {
           <div className="panel">
             <div className="panel-head">
               <h2>Review queue — deal formation</h2>
-              <span className="ph-meta">{consentRecorded ? 'read-only' : 'awaiting your consent'}</span>
+              {/* "read-only" only once BOTH governance artifacts exist — the stage advancing does
+                  not finish this seat's work, and saying it did is what hid the missing signature. */}
+              <span className="ph-meta">
+                {opinion && consent
+                  ? 'read-only'
+                  : consentRecorded
+                    ? `${[!opinion && 'fairness opinion', !consent && 'conflict waiver'].filter(Boolean).join(' + ')} still required`
+                    : 'awaiting your consent'}
+              </span>
             </div>
             <div className="panel-body">
               <div className="review-cols">
@@ -221,21 +228,54 @@ export default function LPAC({ embedded }: { embedded?: LpacSection[] } = {}) {
                 />
               </div>
 
-              {!consentRecorded && (
+              {/* Each button is gated on ITS OWN artifact, never on the deal stage. Both used to
+                  live inside a `{!consentRecorded && …}` block, so the four-eyes release — which
+                  only advances the deal, it does not create either contract — unmounted the sole
+                  UI able to author them. Releasing before signing therefore stranded the epoch for
+                  good: `IssuanceBasis` fetches a fairnessCid AND an lpacConsentCid (Issuance.daml:
+                  38, 41), so with either missing the GP's basis step can never be assembled and
+                  only a demo Reset escapes. Oversight mode is now about TONE (the callout above,
+                  the read-only meta), not about hiding work that is still required. */}
+              {(!opinion || !consent) && (
                 <div className="stack g3" style={{ marginTop: 32 }}>
                   <div className="actions">
-                    <button className="btn primary" type="button" disabled={!!busy || !!opinion} onClick={signFairness}>
-                      {opinion ? (<>Fairness opinion signed <Check size={13} strokeWidth={2} aria-hidden="true" /></>) : busy === 'fairness' ? 'Signing…' : 'Sign fairness opinion'}
-                    </button>
-                    <button className="btn ghost" type="button" disabled={!!busy || !!consent} onClick={grantConsent}>
-                      {consent ? (<>Conflict waiver on record <Check size={13} strokeWidth={2} aria-hidden="true" /></>) : busy === 'grant' ? 'Signing…' : 'Grant conflict waiver'}
-                    </button>
+                    {!opinion && (
+                      <button className="btn primary" type="button" disabled={!!busy} onClick={signFairness}>
+                        {busy === 'fairness' ? 'Signing…' : 'Sign fairness opinion'}
+                      </button>
+                    )}
+                    {!consent && (
+                      <button className="btn ghost" type="button" disabled={!!busy} onClick={grantConsent}>
+                        {busy === 'grant' ? 'Signing…' : 'Grant conflict waiver'}
+                      </button>
+                    )}
                   </div>
                   <p className="hint">
-                    Then record LPAC consent from your <b>Approval queue</b> below — the four-eyes release
-                    advances the deal so the GP can open elections.
+                    {consentRecorded ? (
+                      <>
+                        Consent is recorded, but the close still needs the document{!opinion && !consent ? 's' : ''}{' '}
+                        above: the GP cannot assemble the issuance basis until{' '}
+                        {!opinion && !consent
+                          ? 'both are'
+                          : !opinion
+                            ? 'the fairness opinion is'
+                            : 'the conflict waiver is'}{' '}
+                        on-ledger.
+                      </>
+                    ) : (
+                      <>
+                        Then record LPAC consent from your <b>Approval queue</b> below — the four-eyes release
+                        advances the deal so the GP can open elections.
+                      </>
+                    )}
                   </p>
                 </div>
+              )}
+              {(opinion || consent) && (
+                <p className="hint" style={{ marginTop: 16 }}>
+                  {opinion && <>Fairness opinion signed. </>}
+                  {consent && <>Conflict waiver on record.</>}
+                </p>
               )}
             </div>
           </div>
