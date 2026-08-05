@@ -5,6 +5,8 @@ import type { Role } from '../state/WalletSession';
 export const AVATAR: Record<Role, string> = {
   gp: '/avatars/gp.png',
   buyer: '/avatars/buyer.png',
+  // The rival finalist reuses the buyer mark until a Millbrook asset lands.
+  buyerB: '/avatars/buyer.png',
   lpExiting: '/avatars/lpExiting.png',
   lpRolling: '/avatars/lpRolling.png',
   lpac: '/avatars/lpac.png',

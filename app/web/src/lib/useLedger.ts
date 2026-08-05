@@ -44,6 +44,16 @@ export const T = {
   // than a slogan: without them the GP's deal page is blind to its own auction.
   bidFiled: '#continuum-contracts:Continuum.Auction:BidFiled',
   electionFiled: '#continuum-contracts:Continuum.Election:ElectionFiled',
+  // The auction protocol. A bid stays sealed until its own buyer reveals it against
+  // a per-buyer invite, so no rival ever observes another's price — before OR after.
+  solicitation: '#continuum-contracts:Continuum.Auction:Solicitation',
+  revealedBid: '#continuum-contracts:Continuum.Auction:RevealedBid',
+  revealInvite: '#continuum-contracts:Continuum.Auction:RevealInvite',
+  bookProposal: '#continuum-contracts:Continuum.Auction:BookSealProposal',
+  sealedBook: '#continuum-contracts:Continuum.Auction:SealedBook',
+  bookAttestation: '#continuum-contracts:Continuum.Auction:BookAttestation',
+  allocTicket: '#continuum-contracts:Continuum.Auction:AllocationTicket',
+  buyerAlloc: '#continuum-contracts:Continuum.Auction:BuyerAllocation',
   consent: '#continuum-contracts:Continuum.Consent:LPACConsent',
   psa: '#continuum-contracts:Continuum.Issuance:PurchaseAgreement',
   basis: '#continuum-contracts:Continuum.Issuance:IssuanceBasis',
@@ -73,6 +83,14 @@ export const R = {
   election: 'Election:LPElection',
   bidFiled: 'Auction:BidFiled',
   electionFiled: 'Election:ElectionFiled',
+  solicitation: 'Auction:Solicitation',
+  revealedBid: 'Auction:RevealedBid',
+  revealInvite: 'Auction:RevealInvite',
+  bookProposal: 'Auction:BookSealProposal',
+  sealedBook: 'Auction:SealedBook',
+  bookAttestation: 'Auction:BookAttestation',
+  allocTicket: 'Auction:AllocationTicket',
+  buyerAlloc: 'Auction:BuyerAllocation',
   consent: 'Consent:LPACConsent',
   psa: 'Issuance:PurchaseAgreement',
   basis: 'Issuance:IssuanceBasis',
@@ -88,9 +106,18 @@ export const R = {
 // `/registry` (party ids are public; NO keys are ever included). The signed-in
 // role always acts as its OWN session party (enforced server-side); references to
 // the OTHER seats resolve to these ids so the wired commands typecheck and submit.
-export const counter: Record<'gp' | 'buyer' | 'lpExiting' | 'lpRolling' | 'lpac', string> = {
+export const counter: Record<
+  'gp' | 'buyer' | 'buyerB' | 'buyerC' | 'lpExiting' | 'lpRolling' | 'lpac',
+  string
+> = {
   gp: '',
   buyer: '',
+  // Two rival finalists. A one-bid "competitive process" would make every ILPA
+  // disclosure vacuous — a count of 1, a spread of nothing, a selection that could
+  // not have gone another way. buyerB has a seat you can sign into (the losing
+  // bidder's view is the demo's sharpest moment); buyerC is backend-held.
+  buyerB: '',
+  buyerC: '',
   lpExiting: '',
   lpRolling: '',
   lpac: '',
@@ -137,6 +164,11 @@ export const DEMO = {
   cv: 'Meridian CV I',
   fund: 'Meridian Growth Fund III',
   asset: 'Project Atlas',
+  // NOT an input any more. Nothing submits this: the clearing price is read off the
+  // winning bid inside SelectLead. It survives only as the EXPECTED outcome that the
+  // settlement numbers below are derived from, and the UI asserts the certificate
+  // agrees with it. If the auction produced something else, the screens follow the
+  // certificate, not this constant.
   clearingPct: '0.96',
   // ── the cap table ──────────────────────────────────────────────────────────────
   // $500M institutional scale — matches the Kroll valuation report ($500M NAV, $480–520M
@@ -165,6 +197,12 @@ export const DEMO = {
   usdc: 'USDC',
   unit: 'MERIDIAN-CV-I',
 };
+
+// The bid book lives in app/bid-book.ts — one definition shared with the devnet driver
+// and the fixture generator, because its strings are hashed verbatim into each bid's
+// commitment and the certificate's tabulation digest.
+export { BID_BOOK, BIDDER_ROLES, bidFor, LEAD_BID } from '../../../bid-book';
+export type { BidBookEntry } from '../../../bid-book';
 
 /** An LP's own stake in the old fund. The two positions sum to the deal's reference NAV. */
 export const positionNav = (role: 'lpExiting' | 'lpRolling'): number =>
@@ -228,6 +266,20 @@ export function useLedger() {
       reads,
       /** This role's OWN per-party ACS projection for `templateSuffix`. */
       myAcs: (templateSuffix: string) => reads.activeContracts(me, { templateId: templateSuffix }),
+      /**
+       * The same projection, bucketed by template in ONE round-trip.
+       *
+       * `activeContracts` sends a WILDCARD filter and narrows by template on the
+       * client (ledger-client/src/client.ts:38-47), so N calls to `myAcs` are N
+       * identical full-ACS fetches — the payload is the party's whole projection
+       * every time. A refresh that wants several templates should ask once and
+       * split the result, which is what this does. Order of the returned buckets
+       * matches the order of `suffixes`.
+       */
+      myAcsMany: async (suffixes: readonly string[]): Promise<ActiveContract[][]> => {
+        const all = await reads.activeContracts(me);
+        return suffixes.map((s) => all.filter((c) => c.templateId?.endsWith(s)));
+      },
       /** Another party's projection (backend forces the session party, so honest). */
       acsOf: (p: string, templateSuffix: string) =>
         reads.activeContracts(p, { templateId: templateSuffix }),
