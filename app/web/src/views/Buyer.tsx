@@ -33,12 +33,12 @@ export default function Buyer({ embedded }: { embedded?: BuyerSection[] } = {}) 
   const [capacity, setCapacity] = useState(DEMO.buyerUnits);
 
   const refresh = async (alive: () => boolean = () => true) => {
-    const [d, b, p, dg, h] = await Promise.all([
-      L.myAcs(R.deal),
-      L.myAcs(R.sealedBid),
-      L.myAcs(R.execDelegProp),
-      L.myAcs(R.execDeleg),
-      L.myAcs(R.holding),
+    const [d, b, p, dg, h] = await L.myAcsMany([
+      R.deal,
+      R.sealedBid,
+      R.execDelegProp,
+      R.execDeleg,
+      R.holding,
     ]);
     if (!alive()) return;
     // Scope to the CURRENT epoch's deal — the shared devnet still holds prior-epoch

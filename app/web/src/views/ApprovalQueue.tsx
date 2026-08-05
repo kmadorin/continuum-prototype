@@ -94,7 +94,7 @@ export function usePendingApprovals(): { items: PendingItem[]; refresh: () => vo
       case 'lpExiting':
       case 'lpRolling': {
         const rolling = role === 'lpRolling';
-        const [props, offers] = await Promise.all([L.myAcs(R.execDelegProp), L.myAcs(R.interestOffer)]);
+        const [props, offers] = await L.myAcsMany([R.execDelegProp, R.interestOffer]);
         const clearing = deal?.args.clearingPrice != null ? Number(deal.args.clearingPrice) : Number(DEMO.clearingPct);
         const leg = rolling
           ? {

@@ -83,25 +83,25 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
   const refresh = async (alive: () => boolean = () => true) => {
     const forDeal = (c: ActiveContract) => c.args.dealId === DEAL_ID;
     const [d, factory, cert, psa, basis, allocs, valuation, opinion, consent, interestOffer, receiptC, delegProps, delegs, accParts] =
-      await Promise.all([
-        L.myAcs(R.deal),
-        L.myAcs(R.factory),
-        L.myAcs(R.cert),
-        L.myAcs(R.psa),
-        L.myAcs(R.basis),
-        L.myAcs(R.alloc),
-        L.myAcs(R.valuation),
-        L.myAcs(R.opinion),
-        L.myAcs(R.consent),
-        L.myAcs(R.interestOffer),
-        L.myAcs(R.receipt),
+      await L.myAcsMany([
+        R.deal,
+        R.factory,
+        R.cert,
+        R.psa,
+        R.basis,
+        R.alloc,
+        R.valuation,
+        R.opinion,
+        R.consent,
+        R.interestOffer,
+        R.receipt,
         // These three were never read, so five ceremony rows were hardcoded done={false}: the
         // GP could not tell a signed step from an unsigned one and re-clicking duplicated the
         // contract. A proposal counts as done once EITHER the proposal or the accepted
         // delegation exists (EDP_Accept consumes the proposal).
-        L.myAcs(R.execDelegProp),
-        L.myAcs(R.execDeleg),
-        L.myAcs(R.accPart),
+        R.execDelegProp,
+        R.execDeleg,
+        R.accPart,
       ]);
     if (!alive()) return;
     setDeal(pick(d, (c) => c.args.cv === DEMO.cv));

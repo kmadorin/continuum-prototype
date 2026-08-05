@@ -5,8 +5,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, cleanup, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { SessionProvider } from '../state/WalletSession';
-import { reads, R, DEMO } from '../lib/useLedger';
+import { DEMO } from '../lib/useLedger';
 import { installBackend } from '../test/mockBackend';
+import { mockAcs } from '../test/acs';
 import Settlement from './Settlement';
 
 const ME_PARTY = 'continuum-buyer-demo::abc123';
@@ -30,12 +31,9 @@ const receipt = {
 };
 
 function stub(withReceipt: boolean) {
-  vi.spyOn(reads, 'activeContracts').mockImplementation(async (_party, opts) => {
-    const t = opts?.templateId ?? '';
-    if (t === R.deal) return [deal] as never;
-    if (t === R.receipt) return (withReceipt ? [receipt] : []) as never;
-    return [] as never; // disclosure, holdings
-  });
+  // One fixture for the seat, served to filtered and unfiltered reads alike — Settlement
+  // polls unfiltered and slices locally. Disclosure + holdings stay absent.
+  mockAcs((withReceipt ? [deal, receipt] : [deal]) as never);
 }
 
 beforeEach(() => {

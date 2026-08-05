@@ -228,6 +228,23 @@ export function useLedger() {
       reads,
       /** This role's OWN per-party ACS projection for `templateSuffix`. */
       myAcs: (templateSuffix: string) => reads.activeContracts(me, { templateId: templateSuffix }),
+      /**
+       * ONE full-ACS read, sliced locally per suffix. `activeContracts` sends a WildcardFilter
+       * and filters by template suffix client-side (see ledger-client), so N `myAcs(suffix)`
+       * calls in one `Promise.all` were N identical full-ACS downloads over the wire — the
+       * backend's per-party read cache collapsed them upstream, but every payload still
+       * crossed browser↔backend. Same inputs, same outputs (same `endsWith` match, same
+       * order), one transfer.
+       *
+       * Every fan-out poll tick reads through this; `myAcs` remains for genuine one-off
+       * reads. Test doubles must serve BOTH shapes from one fixture — see `test/acs.ts`.
+       */
+      myAcsMany: async (suffixes: string[]): Promise<ActiveContract[][]> => {
+        // Pass an explicit (empty) opts so the call shape stays `(party, opts)` like every
+        // other read — mocks and assertions match on it.
+        const all = await reads.activeContracts(me, {});
+        return suffixes.map((s) => all.filter((c) => c.templateId?.endsWith(s)));
+      },
       /** Another party's projection (backend forces the session party, so honest). */
       acsOf: (p: string, templateSuffix: string) =>
         reads.activeContracts(p, { templateId: templateSuffix }),

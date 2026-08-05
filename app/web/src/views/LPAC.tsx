@@ -87,13 +87,7 @@ export default function LPAC({ embedded }: { embedded?: LpacSection[] } = {}) {
     // No SettlementReceipt read: it is `signatory gp, observer room` (Deal.daml:122-131) and the
     // LPAC is neither, so it can never enter this seat's projection. FairnessDisclosure
     // (observer lpac) is this seat's post-close artifact.
-    const [d, c, v, o, f] = await Promise.all([
-      L.myAcs(R.deal),
-      L.myAcs(R.consent),
-      L.myAcs(R.valuation),
-      L.myAcs(R.opinion),
-      L.myAcs(R.disclosure),
-    ]);
+    const [d, c, v, o, f] = await L.myAcsMany([R.deal, R.consent, R.valuation, R.opinion, R.disclosure]);
     if (!alive()) return;
     // Scope EVERY read to the current epoch. The devnet is append-only and a demo reset only
     // rotates the join keys, so an unscoped read surfaces prior runs: an unscoped deal picked

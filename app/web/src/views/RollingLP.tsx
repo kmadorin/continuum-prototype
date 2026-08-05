@@ -41,16 +41,16 @@ export default function RollingLP({ embedded }: { embedded?: LpSection[] } = {})
   const [holding, setHolding] = useState<ActiveContract | null>(null);
 
   const refresh = async (alive: () => boolean = () => true) => {
-    const [d, el, p, dg, of, it, dp, h, ap] = await Promise.all([
-      L.myAcs(R.deal),
-      L.myAcs(R.election),
-      L.myAcs(R.execDelegProp),
-      L.myAcs(R.execDeleg),
-      L.myAcs(R.interestOffer),
-      L.myAcs(R.interest),
-      L.myAcs(R.dealPart),
-      L.myAcs(R.holding),
-      L.myAcs(R.accPart), // see ExitingLP: the GP's Accept archives DealParticipation
+    const [d, el, p, dg, of, it, dp, h, ap] = await L.myAcsMany([
+      R.deal,
+      R.election,
+      R.execDelegProp,
+      R.execDeleg,
+      R.interestOffer,
+      R.interest,
+      R.dealPart,
+      R.holding,
+      R.accPart, // see ExitingLP: the GP's Accept archives DealParticipation
     ]);
     if (!alive()) return;
     // Epoch-scope the deal (no dealId field — key on `cv`) and the election; see ExitingLP.
