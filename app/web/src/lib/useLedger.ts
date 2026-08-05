@@ -201,8 +201,8 @@ export const DEMO = {
 // The bid book lives in app/bid-book.ts — one definition shared with the devnet driver
 // and the fixture generator, because its strings are hashed verbatim into each bid's
 // commitment and the certificate's tabulation digest.
-export { BID_BOOK, BIDDER_ROLES, bidFor, LEAD_BID } from '../../../bid-book';
-export type { BidBookEntry } from '../../../bid-book';
+export { BID_BOOK, BID_BOOK_LIST, BIDDER_ROLES, LEAD_ROLE } from '../../../bid-book';
+export type { BidBookEntry, BidderRole } from '../../../bid-book';
 
 /** An LP's own stake in the old fund. The two positions sum to the deal's reference NAV. */
 export const positionNav = (role: 'lpExiting' | 'lpRolling'): number =>
@@ -267,17 +267,20 @@ export function useLedger() {
       /** This role's OWN per-party ACS projection for `templateSuffix`. */
       myAcs: (templateSuffix: string) => reads.activeContracts(me, { templateId: templateSuffix }),
       /**
-       * The same projection, bucketed by template in ONE round-trip.
+       * ONE full-ACS read, sliced locally per suffix. `activeContracts` sends a WildcardFilter
+       * and filters by template suffix client-side (see ledger-client), so N `myAcs(suffix)`
+       * calls in one `Promise.all` were N identical full-ACS downloads over the wire — the
+       * backend's per-party read cache collapsed them upstream, but every payload still
+       * crossed browser↔backend. Same inputs, same outputs (same `endsWith` match, same
+       * order), one transfer.
        *
-       * `activeContracts` sends a WILDCARD filter and narrows by template on the
-       * client (ledger-client/src/client.ts:38-47), so N calls to `myAcs` are N
-       * identical full-ACS fetches — the payload is the party's whole projection
-       * every time. A refresh that wants several templates should ask once and
-       * split the result, which is what this does. Order of the returned buckets
-       * matches the order of `suffixes`.
+       * Every fan-out poll tick reads through this; `myAcs` remains for genuine one-off
+       * reads. Test doubles must serve BOTH shapes from one fixture — see `test/acs.ts`.
        */
-      myAcsMany: async (suffixes: readonly string[]): Promise<ActiveContract[][]> => {
-        const all = await reads.activeContracts(me);
+      myAcsMany: async (suffixes: string[]): Promise<ActiveContract[][]> => {
+        // Pass an explicit (empty) opts so the call shape stays `(party, opts)` like every
+        // other read — mocks and assertions match on it.
+        const all = await reads.activeContracts(me, {});
         return suffixes.map((s) => all.filter((c) => c.templateId?.endsWith(s)));
       },
       /** Another party's projection (backend forces the session party, so honest). */

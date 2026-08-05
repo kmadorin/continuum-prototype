@@ -66,6 +66,18 @@ const ELECTIONS = {
       </>
     ),
   },
+  // `OpenElections` asserts `stage == Consented` (Deal.daml:60). The button used to enable on the
+  // clearing price alone, so pre-consent it looked live and answered a click with a raw ledger
+  // error toast. Same precondition, one source of truth.
+  awaitingConsent: {
+    label: 'Awaiting LPAC consent',
+    hint: (
+      <>
+        The clearing price is set. Elections open once the LPAC records consent from its Approval queue —
+        the deal must reach <span className="mono">Consented</span> first (Deal.daml asserts it).
+      </>
+    ),
+  },
 } as const;
 
 export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = {}) {
@@ -116,16 +128,38 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
     // SettlementReceipt carry `cv` rather than `dealId` (Deal.daml:125,128) because
     // they are display artifacts.
     const forDeal = (c: ActiveContract) => c.args.dealId === DEAL_ID;
-    const [d, factory, certC0, psa, basis, allocs, valuation, opinion, consent, interestOffer, receiptC, delegProps, delegs, accParts, solC, markerC, bookPropC, sealedBookC, attestC, revealedC] =
-      // ONE ACS fetch, split by template. `myAcs` sends a wildcard query and narrows
-      // client-side (ledger-client/src/client.ts:38-47), so asking per template would pull
-      // this party's whole projection once per entry — 20 identical payloads a tick.
-      //
-      // execDelegProp/execDeleg/accPart are here because they were once missing, which left
-      // five ceremony rows hardcoded done={false}: the GP could not tell a signed step from
-      // an unsigned one, and re-clicking duplicated the contract. A proposal counts as done
-      // once EITHER it or the accepted delegation exists (EDP_Accept consumes the proposal).
-      await L.myAcsMany([R.deal, R.factory, R.cert, R.psa, R.basis, R.alloc, R.valuation, R.opinion, R.consent, R.interestOffer, R.receipt, R.execDelegProp, R.execDeleg, R.accPart, R.solicitation, R.bidFiled, R.bookProposal, R.sealedBook, R.bookAttestation, R.revealedBid]);
+    const [d, factory, certC0, psa, basis, allocs, valuation, opinion, consent, interestOffer, interest, receiptC, delegProps, delegs, accParts, solC, markerC, bookPropC, sealedBookC, attestC, revealedC] =
+      await L.myAcsMany([
+        R.deal,
+        R.factory,
+        R.cert,
+        R.psa,
+        R.basis,
+        R.alloc,
+        R.valuation,
+        R.opinion,
+        R.consent,
+        R.interestOffer,
+        // The ACCEPTED interest too: OFI_Accept consumes the offer, so the offer alone cannot
+        // tell "not yet offered" from "already accepted" (see have.interest* below).
+        R.interest,
+        R.receipt,
+        // These three were never read, so five ceremony rows were hardcoded done={false}: the
+        // GP could not tell a signed step from an unsigned one and re-clicking duplicated the
+        // contract. A proposal counts as done once EITHER the proposal or the accepted
+        // delegation exists (EDP_Accept consumes the proposal).
+        R.execDelegProp,
+        R.execDeleg,
+        R.accPart,
+        // The auction family: the GP counts sealed bids it cannot read, then reads the
+        // revealed book once the LPAC has attested it.
+        R.solicitation,
+        R.bidFiled,
+        R.bookProposal,
+        R.sealedBook,
+        R.bookAttestation,
+        R.revealedBid,
+      ]);
     if (!alive()) return;
     setDeal(pick(d, (c) => c.args.cv === DEMO.cv));
     setSol(pick(solC, forDeal));
@@ -157,8 +191,16 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
       opinion: !!opC,
       // Consent counts only when the LPAC actually GRANTED it (not merely present).
       consent: !!consC && (consC.args.granted as boolean) !== false,
-      interestExiting: !!pick(interestOffer, (c) => c.args.lp === counter.lpExiting),
-      interestRolling: !!pick(interestOffer, (c) => c.args.lp === counter.lpRolling),
+      // Offer-OR-accepted, exactly like the delegation rows above: OFI_Accept CONSUMES the
+      // OldFundInterestOffer (Participation.daml), so reading only the offer made these rows
+      // re-arm the moment the LP accepted — and a re-click filed a duplicate offer, putting a
+      // phantom approval card in that LP's queue mid-ceremony.
+      interestExiting:
+        !!pick(interestOffer, (c) => c.args.lp === counter.lpExiting) ||
+        !!pick(interest, (c) => c.args.lp === counter.lpExiting),
+      interestRolling:
+        !!pick(interestOffer, (c) => c.args.lp === counter.lpRolling) ||
+        !!pick(interest, (c) => c.args.lp === counter.lpRolling),
       // ExecDelegation{Proposal} and AcceptedParticipation carry no dealId (Registry.daml:138-158,
       // Participation.daml:40-45), so party is the only key available — they are standing
       // authority, not per-deal. Good enough to stop the double-sign; see the epoch notes.
@@ -196,7 +238,13 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
   // One phase drives the elections button label, its hint, and whether it is live — the three
   // used to branch separately on the same state, so the hint kept demanding a consent and a
   // price the deal already had (including after the close, with the button still enabled).
-  const electionPhase = settled ? 'settled' : stage === 'Electing' ? 'open' : 'ready';
+  const electionPhase = settled
+    ? 'settled'
+    : stage === 'Electing'
+      ? 'open'
+      : stage === 'Consented'
+        ? 'ready'
+        : 'awaitingConsent';
 
   // ── deal lifecycle ──────────────────────────────────────────────────────────
   const openRoom = () =>
@@ -562,7 +610,7 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
       return 'Close signed — one atomic transaction moved every leg and produced the settlement receipt.';
     });
 
-  // The four LIVE gate checks — each reads this deal's on-chain state; the fact
+  // The LIVE gate checks — each reads this deal's on-chain state; the fact
   // strings carry the anchored proof (sha256 / clearing %) when observed.
   const ceremonyChecks: GateCheck[] = [
     {
@@ -592,6 +640,16 @@ export default function Advisor({ embedded }: { embedded?: AdvisorSection[] } = 
         facts.clearingPct != null
           ? `clearing ${Math.round(facts.clearingPct * 100)}% of NAV — derived from the winning bid`
           : 'pending — no lead selected yet',
+    },
+    // The four artifact proofs are what the BASIS validates; the Close additionally asserts the
+    // deal itself reached Consented/Electing (Deal.daml:77). Without this row the gate could sit
+    // fully green with "Issue units" enabled while the ledger rejected the submit — the four
+    // documents can all be signed while the four-eyes release is still pending.
+    {
+      key: 'stage',
+      label: 'Deal consented on-ledger',
+      ok: stage === 'Consented' || stage === 'Electing' || stage === 'Closed',
+      fact: stage ? `deal at ${stage}` : 'no deal open',
     },
   ];
 

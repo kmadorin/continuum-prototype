@@ -51,7 +51,16 @@ export default function Buyer({ embedded }: { embedded?: BuyerSection[] } = {}) 
       // ONE ACS fetch, split by template — `myAcs` sends a wildcard query and narrows
       // client-side, so per-template reads pull the whole projection each time.
   const refresh = async (alive: () => boolean = () => true) => {
-    const [d, s, b, inv, rev, p, dg, h] = await L.myAcsMany([R.deal, R.solicitation, R.sealedBid, R.revealInvite, R.revealedBid, R.execDelegProp, R.execDeleg, R.holding]);
+    const [d, s, b, inv, rev, p, dg, h] = await L.myAcsMany([
+      R.deal,
+      R.solicitation,
+      R.sealedBid,
+      R.revealInvite,
+      R.revealedBid,
+      R.execDelegProp,
+      R.execDeleg,
+      R.holding,
+    ]);
     if (!alive()) return;
     // Scope every read to the CURRENT epoch's deal. The auction family (Solicitation,
     // SealedBid, RevealInvite, RevealedBid) keys on `dealId`, and Reveal asserts the

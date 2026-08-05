@@ -39,6 +39,8 @@ type TabId = 'overview' | 'valuation' | 'auction' | 'settlement' | 'documents' |
 // ── lifecycle derivation ──────────────────────────────────────────────────────
 const STAGE_LABELS = ['Valuation', 'Auction', 'LPAC Consent', 'Elections', 'Issuance', 'Close'] as const;
 
+const EXPECTED_LPS = 2;
+
 /**
  * Map the on-ledger deal state to the six-stage stepper, in the real auction order:
  * the independent Valuation anchors first, the sealed-bid Auction DERIVES the price
@@ -54,26 +56,30 @@ export function deriveStages(
   deal: ActiveContract | null,
   hasReceipt: boolean,
   hasValuation: boolean,
+  electionsFiled = 0,
+  hasBasis = false,
 ): Stage[] {
   const stage = (deal?.args.stage as string | undefined) ?? undefined;
   const hasClearing = !!deal?.args.clearingPrice;
   const consented = stage === 'Consented' || stage === 'Electing' || stage === 'Closed';
   const closed = stage === 'Closed' || hasReceipt;
+  const electionsComplete = stage === 'Electing' && electionsFiled >= EXPECTED_LPS;
 
-  const done: Record<(typeof STAGE_LABELS)[number], boolean> = {
-    Valuation: hasValuation,
-    // The deal only carries a clearingPrice once ApplyAuctionResult ran (LeadSelected+).
-    Auction: hasClearing,
-    'LPAC Consent': consented,
-    Elections: closed,
-    Issuance: closed,
-    Close: closed,
-  };
+  // Direct (own-stage) evidence, in STAGE_LABELS display order — which is now the order
+  // the LEDGER enforces: the price is derived before RecordConsent is even permitted
+  // (Deal.daml gates it on LeadSelected), so consent no longer leads.
+  const evidence: boolean[] = [hasValuation, hasClearing, consented, electionsComplete, hasBasis, closed];
 
-  const firstOpen = STAGE_LABELS.findIndex((l) => !done[l]);
+  // Monotone prefix closure — a stage is done if its own evidence holds or any LATER
+  // stage's does. No index is special-cased now: every stage genuinely precedes the next
+  // on-ledger, so later evidence implies the earlier stage happened.
+  const done = evidence.slice();
+  for (let i = evidence.length - 2; i >= 0; i--) done[i] = done[i] || done[i + 1];
+
+  const firstOpen = done.findIndex((d) => !d);
   return STAGE_LABELS.map((label, i) => ({
     label,
-    state: done[label] ? 'done' : i === firstOpen ? 'active' : 'future',
+    state: done[i] ? 'done' : i === firstOpen ? 'active' : 'future',
   }));
 }
 
@@ -113,9 +119,10 @@ function whatNext(role: Role, activeLabel: string | null, hasDeal: boolean): str
       lpac: 'Record LPAC consent from your Approval queue — you consent against a known lead and price.',
     },
     Elections: {
-      // Elections is the ACTIVE stage — they are already open. Telling the GP to open them is
-      // the stalest possible instruction at exactly the wrong moment.
-      gp: 'Elections are open — LPs file privately; you see only that they filed. Run the settlement backstage on the Settlement tab.',
+      // Elections is the ACTIVE stage — they are already open, and not yet 2 of 2 filed
+      // (once both LPs file, the stepper's evidence-driven derivation moves the GP straight
+      // to the Issuance entry below at 2/2, so this copy only ever shows mid-window).
+      gp: 'Elections are open — awaiting LP responses; you see only that they filed, never the amounts.',
       buyer: 'Accept your execution delegation so the GP can settle your unit leg at Close.',
       lpExiting: 'Elect to sell at the clearing price on the Auction & Elections tab.',
       lpRolling: 'Compare roll vs sell, then file your election on the Auction & Elections tab.',
@@ -188,6 +195,10 @@ export default function DealPage() {
   const [consents, setConsents] = useState<ActiveContract[]>([]);
   const [valuations, setValuations] = useState<ActiveContract[]>([]);
   const [opinions, setOpinions] = useState<ActiveContract[]>([]);
+  // IssuanceBasis has signatory gp and NO observers — every other seat's read comes
+  // back empty. That is the intended degradation (only the GP can ever mark Issuance
+  // done from direct evidence); prefix closure covers the other seats once Close fires.
+  const [bases, setBases] = useState<ActiveContract[]>([]);
 
   const { items: approvals } = usePendingApprovals();
 
@@ -200,14 +211,15 @@ export default function DealPage() {
         // private LPElection / SealedBid: those have a single signatory and no observers, so
         // this seat could poll them forever and always read zero — which is exactly what the
         // deal page used to do ("0 of 2 responded" with both elections filed).
-        const [d, rec, el, sb, cons, val, op] = await Promise.all([
-          L.myAcs(R.deal),
-          L.myAcs(R.receipt),
-          L.myAcs(R.electionFiled),
-          L.myAcs(R.bidFiled),
-          L.myAcs(R.consent),
-          L.myAcs(R.valuation),
-          L.myAcs(R.opinion),
+        const [d, rec, el, sb, cons, val, op, bas] = await L.myAcsMany([
+          R.deal,
+          R.receipt,
+          R.electionFiled,
+          R.bidFiled,
+          R.consent,
+          R.valuation,
+          R.opinion,
+          R.basis,
         ]);
         if (!on) return;
         // Scope every read to the CURRENT epoch — the shared devnet keeps prior-epoch
@@ -223,6 +235,7 @@ export default function DealPage() {
         setConsents(cons.filter(inDeal));
         setValuations(val.filter(inDeal));
         setOpinions(op.filter(inDeal));
+        setBases(bas.filter(inDeal));
         setLoaded(true);
       } catch {
         /* transient read error — next tick retries */
@@ -243,7 +256,12 @@ export default function DealPage() {
   }, [L]);
 
   const hasReceipt = receipts.length > 0;
-  const stages = deriveStages(deal, hasReceipt, valuations.length > 0);
+  // ElectionFiled carries no on-ledger uniqueness constraint per LP — ExitingLP's electSell()
+  // creates a fresh marker on every submit, guarded only by a client-side `busy` flag, so a
+  // double-file by ONE LP (e.g. a retried submit) would otherwise read as "2 of 2" and wrongly
+  // advance the stepper. Dedupe by the LP party before counting.
+  const electingLps = new Set(elections.map((e) => String(e.args.lp))).size;
+  const stages = deriveStages(deal, hasReceipt, valuations.length > 0, electingLps, bases.length > 0);
   const activeLabel = stages.find((s) => s.state === 'active')?.label ?? null;
   const stageName = (deal?.args.stage as string | undefined) ?? undefined;
   const electionsPhase = stageName === 'Electing' || stageName === 'Closed' || hasReceipt;
@@ -285,7 +303,7 @@ export default function DealPage() {
     electionsPhase
       ? {
           label: 'Elections',
-          value: `${elections.length} of 2 responded`,
+          value: `${electingLps} of ${EXPECTED_LPS} responded`,
           sub: 'Roll / Sell — amounts sealed',
           asOf: DEMO.closeDate,
         }

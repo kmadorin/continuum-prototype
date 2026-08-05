@@ -13,11 +13,13 @@ export class HttpLedgerClient implements LedgerClient {
     if (!r.ok) throw new Error(`${path} → ${r.status}: ${txt}`);
     return JSON.parse(txt);
   }
-  // In-flight dedup: a single UI poll fires ~7 activeContracts reads in parallel, each of
-  // which calls ledgerEnd() first. Without this they'd issue 7 identical ledger-end GETs per
-  // tick. Sharing the one in-flight promise collapses them to a single GET. NOT a time cache
-  // — the promise clears as soon as it resolves, so the NEXT tick (and every sequential poll,
-  // e.g. pollForContract) still reads a fresh offset. No staleness risk.
+  // In-flight dedup: every activeContracts read calls ledgerEnd() first, so any reads a view
+  // fires in parallel would otherwise issue that many identical ledger-end GETs per tick.
+  // Sharing the one in-flight promise collapses them to a single GET. (Poll ticks now batch
+  // through useLedger's myAcsMany — one unfiltered read, sliced locally — so the parallel
+  // fan-out this was written for is mostly gone; one-off myAcs reads still benefit.) NOT a
+  // time cache — the promise clears as soon as it resolves, so the NEXT tick (and every
+  // sequential poll, e.g. pollForContract) still reads a fresh offset. No staleness risk.
   private endInflight?: Promise<{ offset: number }>;
   async ledgerEnd() {
     if (this.endInflight) return this.endInflight;

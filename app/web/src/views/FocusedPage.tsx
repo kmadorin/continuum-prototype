@@ -203,12 +203,7 @@ export default function FocusedPage() {
     let on = true;
     const tick = async () => {
       try {
-        const [d, rec, el, h] = await Promise.all([
-          L.myAcs(R.deal),
-          L.myAcs(R.receipt),
-          L.myAcs(R.election),
-          L.myAcs(R.holding),
-        ]);
+        const [d, rec, el, h] = await L.myAcsMany([R.deal, R.receipt, R.election, R.holding]);
         if (!on) return;
         const units = h.filter((c) => c.args.owner === L.me && c.args.instId === DEMO.unit).reduce((s, c) => s + Number(c.args.amount), 0);
         const usdc = h.filter((c) => c.args.owner === L.me && c.args.instId === DEMO.usdc).reduce((s, c) => s + Number(c.args.amount), 0);

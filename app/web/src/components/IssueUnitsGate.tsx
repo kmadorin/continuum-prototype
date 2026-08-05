@@ -2,8 +2,9 @@
 // that reads FOUR live on-chain proofs for this deal (independent valuation, fairness
 // opinion, LPAC consent, auction certificate) and renders each as a resolving ✓/✗
 // check-line. The [Issue units against this basis] button is ENABLED only when all
-// four proofs pass AND an IssuanceBasis exists — embodying "the ledger will not let
-// the GP mint units without these four proofs."
+// every proof passes AND an IssuanceBasis exists — embodying "the ledger will not let
+// the GP mint units without these proofs." The caller owns the list, so it stays correct
+// as checks are added (the deal-stage proof was added after the original four).
 //
 // This is PRESENTATION ONLY: the actual on-chain issuance/close is the EXISTING GP
 // settlement action (`onIssue` is wired to Advisor's `close()` handler). On success
@@ -95,10 +96,10 @@ export default function IssueUnitsGate({
   const count = useCountUp(issuedUnits ?? unitsToIssue, issued);
 
   const hint = !allOk
-    ? `${passed} of ${checks.length} proofs anchored — the ledger will not mint units until all four are on-chain.`
+    ? `${passed} of ${checks.length} proofs anchored — the ledger will not mint units until every one is on-chain.`
     : !hasBasis
-      ? 'All four proofs anchored — assemble the issuance basis below to unlock issuance.'
-      : 'All four proofs anchored and the issuance basis is assembled.';
+      ? 'Every proof anchored — assemble the issuance basis below to unlock issuance.'
+      : 'Every proof anchored and the issuance basis is assembled.';
 
   return (
     <div className="card gate-card" data-testid="issue-units-gate">

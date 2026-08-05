@@ -91,12 +91,12 @@ export default function Settlement() {
     const poll = async () => {
       if (settledRef.current) return; // stop once settled
       try {
-        const [deal, receipts, disclosures, holdings] = await Promise.all([
-          reads.activeContracts(party, { templateId: R.deal }),
-          reads.activeContracts(party, { templateId: R.receipt }),
-          reads.activeContracts(party, { templateId: R.disclosure }),
-          reads.activeContracts(party, { templateId: R.holding }),
-        ]);
+        // ONE unfiltered read, sliced locally by the same `endsWith` match the client applies.
+        // `activeContracts` sends a WildcardFilter, so four filtered reads were four identical
+        // full-ACS downloads — at this component's ~1s cadence, the hottest poll in the app.
+        const all = await reads.activeContracts(party, {});
+        const bySuffix = (suffix: string) => all.filter((c) => c.templateId?.endsWith(suffix));
+        const [deal, receipts, disclosures, holdings] = [R.deal, R.receipt, R.disclosure, R.holding].map(bySuffix);
         if (!on) return;
 
         // Scope to THIS epoch only — no `?? deal[last]` fallback, or a prior-epoch deal's
