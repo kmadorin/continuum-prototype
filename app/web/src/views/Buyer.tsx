@@ -13,7 +13,7 @@
 // backend signs. There is NO price input for anyone but this buyer's own bid.
 import { useState } from 'react';
 import type { ActiveContract } from '../../../ledger-client/src/types';
-import { useLedger, T, R, counter, DEMO, BID_BOOK, shortParty, type BidderRole } from '../lib/useLedger';
+import { useLedger, T, R, counter, DEAL_ID, DEMO, BID_BOOK, shortParty, type BidderRole } from '../lib/useLedger';
 import { commitOf, damlDecimal, newSalt } from '../lib/auctionHash';
 import { fileBid, revealBid, sealedBid } from '../lib/ops';
 import { useSession } from '../state/WalletSession';
