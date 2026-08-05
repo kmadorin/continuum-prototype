@@ -52,6 +52,39 @@ describe('deriveStages', () => {
     const s = stateOf(deriveStages(deal({ cv: 'x', stage: 'Closed', clearingPrice: '0.96' }), true, true));
     expect(Object.values(s).every((v) => v === 'done')).toBe(true);
   });
+
+  it('electing with both LPs filed → Elections done, Issuance active', () => {
+    const s = stateOf(
+      deriveStages(deal({ cv: 'x', stage: 'Electing', clearingPrice: '0.96' }), false, true, 2),
+    );
+    expect(s.Elections).toBe('done');
+    expect(s.Issuance).toBe('active');
+  });
+
+  it('electing with only one LP filed → Elections still active', () => {
+    const s = stateOf(
+      deriveStages(deal({ cv: 'x', stage: 'Electing', clearingPrice: '0.96' }), false, true, 1),
+    );
+    expect(s.Elections).toBe('active');
+  });
+
+  it('electing, both filed, IssuanceBasis anchored → Issuance done, Close active', () => {
+    const s = stateOf(
+      deriveStages(deal({ cv: 'x', stage: 'Electing', clearingPrice: '0.96' }), false, true, 2, true),
+    );
+    expect(s.Issuance).toBe('done');
+    expect(s.Close).toBe('active');
+  });
+
+  it('blind seat (no ValuationReport it can observe) still shows Valuation done once the process moved past it', () => {
+    // A buyer/LP seat never observes a ValuationReport (gp/lpac-only observers), so
+    // hasValuation is false here — but the deal is Electing with a clearing price, which
+    // is only possible if the valuation happened. Prefix closure covers the blind spot.
+    const s = stateOf(
+      deriveStages(deal({ cv: 'x', stage: 'Electing', clearingPrice: '0.96' }), false, false, 2),
+    );
+    expect(s.Valuation).toBe('done');
+  });
 });
 
 const ME_PARTY = 'continuum-gp-demo::abc123';
@@ -136,6 +169,19 @@ describe('DealPage oversight — counts what it cannot read', () => {
       </SessionProvider>,
     );
     expect(await screen.findByText('2 of 2 responded')).toBeTruthy();
+  });
+
+  it('2 of 2 elections filed marks the Elections step done and moves the stepper to Issuance', async () => {
+    render(
+      <SessionProvider>
+        <DealPage />
+      </SessionProvider>,
+    );
+    await screen.findByText('2 of 2 responded');
+    const electionsLi = screen.getAllByText('Elections')[0].closest('li');
+    expect(electionsLi?.getAttribute('data-testid')).toBe('lc-step-done');
+    const issuanceLi = screen.getAllByText('Issuance')[0].closest('li');
+    expect(issuanceLi?.getAttribute('aria-current')).toBe('step');
   });
 
   it('reports the filed bid and elections without their contents', async () => {
