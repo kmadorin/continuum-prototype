@@ -99,14 +99,14 @@ The privacy story is precise; conflating "operator" notions is the easy mistake.
 
 - **The Canton infrastructure operator (synchronizer / participant node) is the only party that is *permanently blind*.** It orders and confirms encrypted transactions but never reads contents. That is Canton's guarantee.
 - **The GP/Advisor is NOT permanently blind.** They run the close and must see the outcome to execute it. They see *signals* before clearing and the *full computed allocation* at/after compute.
-- **The reference price is PUBLIC to the room** (disclosed with the fairness opinion). The selling LP must see it to decide. (Buyer-price secrecy only exists in the R2 multi-buyer sealed-bid auction, where buyers are blind to *each other* until clearing.)
+- **The reference price is PUBLIC to the room** (disclosed with the fairness opinion). The selling LP must see it to decide. (Buyer-price secrecy — **shipped 2026-08**, no longer R2: the multi-buyer sealed-bid auction is live. Buyers are blind to *each other* permanently, not just until clearing; the GP is blind to bid *contents* until the post-deadline reveal, seeing only salted commitments before then.)
 - **Each LP's roll/sell election is private from *other LPs*** (peer privacy) — sealed via the stakeholder model (LP is the sole signatory of its `LPElection`; no other LP is a stakeholder).
 
 | Fact | Synchronizer (infra) | GP/Advisor | Other LPs | Buyer | Regulator/LPAC |
 |---|---|---|---|---|---|
 | Reference price (% NAV) | ✗ contents | ✓ (public to room) | ✓ | ✓ | post-close |
 | An LP's roll/sell election | ✗ | signal only, then allocation | ✗ | ✗ | post-close (scoped) |
-| Buyer's bid (R2 auction) | ✗ | clearing only | ✗ | own only | post-close |
+| Buyer's bid (sealed auction — shipped) | ✗ | commitment only pre-deadline; revealed bids post-deadline (gp only) | ✗ | own only | cert aggregates only (count, spread, lead) — never the bid tape |
 | Computed allocation / legs | ✗ | ✓ (to execute) | own leg | own leg | post-close (scoped) |
 | Settled result | ✗ | ✓ | own leg | own leg | ✓ scoped window |
 
@@ -131,7 +131,7 @@ Stories tagged `[R1]` / `[R2]` / `[R3]`. Stories below the R1 line are still bui
 
 > **Sequence note (grounded in ILPA / Hogan Lovells / Skadden):** in a real GP-led continuation deal the **price is discovered and set by the buy side BEFORE LPs elect.** LPs then choose roll vs sell *against the already-fixed, fairness-validated price* — they accept or decline a set deal, they don't bid. Default if an LP does nothing = **sell**; LPs are never forced to roll. So **Price the Deal (2) precedes Elect (3).**
 >
-> **Privacy framing (corrected):** the price is **public to the room** (disclosed with the fairness opinion) — the selling LP *must* see it to decide. What is private is **each LP's roll/sell election, sealed from *other LPs*** (peer privacy); the advisor sees *that* an election is in, not *what*. The buyer-price-secrecy story is the **R2 sealed-bid auction** (multiple buyers blind to *each other*), not seller-blind-to-price.
+> **Privacy framing (corrected):** the price is **public to the room** (disclosed with the fairness opinion) — the selling LP *must* see it to decide. What is private is **each LP's roll/sell election, sealed from *other LPs*** (peer privacy); the advisor sees *that* an election is in, not *what*. The buyer-price-secrecy story is the **sealed-bid auction — shipped 2026-08** (multiple buyers blind to *each other*, permanently), not seller-blind-to-price.
 
 ---
 
@@ -158,7 +158,7 @@ Stories tagged `[R1]` / `[R2]` / `[R3]`. Stories below the R1 line are still bui
 
 - `[R1]` As the **Secondary Buyer (lead)**, I commit a price (% of NAV) for the exiting interest, referencing my `EligibilityCredential`, so the deal has a price to elect against.
 - `[R1]` As the **GP/Advisor**, I obtain a fairness opinion validating the price and **disclose the price to the room**, so LPs can decide against a fair, known number.
-- `[R2]` As multiple **Buyers**, we submit **sealed bids blind to one another**; the advisor runs the auction and the clearing bid sets the price (this is the buyer-price-privacy story).
+- `[R2 → SHIPPED 2026-08]` As multiple **Buyers**, we submit **sealed bids blind to one another**; the advisor runs the auction and the clearing bid sets the price (this is the buyer-price-privacy story). *Delivered as commit–reveal on-ledger:* `OpenBidding` fixes deadline/finalists/minBids before any bid; each bid = buyer-only `SealedBid` + salted `BidFiled` commitment in one tx; LPAC attests the sealed book; buyers reveal post-deadline (to the GP only); `SelectLead` READS `clearingPct` off the lead's bid and mints a gp+lpac-signed `AuctionCertificate` no party can forge. *What genuinely remains R2:* a live LPAC-**member** bidder exercising the recusal path — the recusal gate is wired to the attested roster (`Grant{bookCid}`), but the app's LPAC is a single party with no `memberRoster` modelling, so that path has no live driver yet.
 - `[R2]` As a **Buyer**, my bid is rejected if my credential is missing/expired, so only eligible buyers participate.
 
 ### 3. Elect (LPs — at the set price)
