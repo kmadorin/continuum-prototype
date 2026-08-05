@@ -46,7 +46,9 @@ describe('useLedger().myAcsMany', () => {
     ]);
 
     expect(spy).toHaveBeenCalledTimes(1);
-    expect(spy).toHaveBeenCalledWith(ME_PARTY);
+    // Unfiltered: no templateId, so the ONE call carries the whole projection and the
+    // slicing happens locally.
+    expect(spy).toHaveBeenCalledWith(ME_PARTY, {});
     expect(deals.map((c) => c.contractId)).toEqual(['d1']);
     expect(valuations.map((c) => c.contractId)).toEqual(['v1', 'v2']);
     expect(receipts).toEqual([]);

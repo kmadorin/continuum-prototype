@@ -240,15 +240,15 @@ export default function DealPage() {
         // private LPElection / SealedBid: those have a single signatory and no observers, so
         // this seat could poll them forever and always read zero — which is exactly what the
         // deal page used to do ("0 of 2 responded" with both elections filed).
-        const [d, rec, el, sb, cons, val, op, bas] = await Promise.all([
-          L.myAcs(R.deal),
-          L.myAcs(R.receipt),
-          L.myAcs(R.electionFiled),
-          L.myAcs(R.bidFiled),
-          L.myAcs(R.consent),
-          L.myAcs(R.valuation),
-          L.myAcs(R.opinion),
-          L.myAcs(R.basis),
+        const [d, rec, el, sb, cons, val, op, bas] = await L.myAcsMany([
+          R.deal,
+          R.receipt,
+          R.electionFiled,
+          R.bidFiled,
+          R.consent,
+          R.valuation,
+          R.opinion,
+          R.basis,
         ]);
         if (!on) return;
         // Scope every read to the CURRENT epoch — the shared devnet keeps prior-epoch

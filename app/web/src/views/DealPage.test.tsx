@@ -7,6 +7,7 @@ import type { ActiveContract } from '../../../ledger-client/src/types';
 import { SessionProvider } from '../state/WalletSession';
 import { reads } from '../lib/useLedger';
 import { installBackend } from '../test/mockBackend';
+import { acsRow, mockAcs } from '../test/acs';
 import DealPage, { deriveStages } from './DealPage';
 
 const deal = (args: Record<string, unknown>): ActiveContract => ({ contractId: 'd1', templateId: 't', args });
@@ -153,12 +154,6 @@ describe('DealPage shell', () => {
 // markers (BidFiled / ElectionFiled), which carry no amounts. These tests pin that: the deal
 // page must count markers, and it must never have a private contract to leak in the first place.
 describe('DealPage oversight — counts what it cannot read', () => {
-  const marker = (id: string, templateId: string, args: Record<string, unknown>): ActiveContract => ({
-    contractId: id,
-    templateId,
-    args,
-  });
-
   beforeEach(() => {
     installBackend({
       me: { role: 'gp', party: ME_PARTY, custodianName: 'Fireblocks — GP treasury' },
@@ -166,19 +161,22 @@ describe('DealPage oversight — counts what it cannot read', () => {
     });
     // The GP's real projection: the deal, one bid marker, two election markers — and NOT one
     // SealedBid or LPElection, because the ledger would never hand it either.
-    vi.spyOn(reads, 'activeContracts').mockImplementation(async (_party, opts = {}) => {
-      const t = opts.templateId ?? '';
-      if (t.endsWith('Deal:ContinuationDeal'))
-        return [marker('d1', 't', { cv: 'Meridian CV I', stage: 'Electing', clearingPrice: '0.96', refNav: '500000000.0' })];
-      if (t.endsWith('Auction:BidFiled'))
-        return [marker('b1', 't', { gp: ME_PARTY, lpac: 'lpac', buyer: 'continuum-buyer-x::ns', dealId: 'M1' })];
-      if (t.endsWith('Election:ElectionFiled'))
-        return [
-          marker('e1', 't', { lp: 'continuum-lpExiting-x::ns', gp: ME_PARTY, dealId: 'M1' }),
-          marker('e2', 't', { lp: 'continuum-lpRolling-x::ns', gp: ME_PARTY, dealId: 'M1' }),
-        ];
-      return [];
-    });
+    mockAcs([
+      acsRow('d1', '#pkg:Deal:ContinuationDeal', {
+        cv: 'Meridian CV I',
+        stage: 'Electing',
+        clearingPrice: '0.96',
+        refNav: '500000000.0',
+      }),
+      acsRow('b1', '#pkg:Auction:BidFiled', {
+        gp: ME_PARTY,
+        lpac: 'lpac',
+        buyer: 'continuum-buyer-x::ns',
+        dealId: 'M1',
+      }),
+      acsRow('e1', '#pkg:Election:ElectionFiled', { lp: 'continuum-lpExiting-x::ns', gp: ME_PARTY, dealId: 'M1' }),
+      acsRow('e2', '#pkg:Election:ElectionFiled', { lp: 'continuum-lpRolling-x::ns', gp: ME_PARTY, dealId: 'M1' }),
+    ]);
   });
   afterEach(() => {
     cleanup();
@@ -225,16 +223,49 @@ describe('DealPage oversight — counts what it cannot read', () => {
     expect(screen.queryByText(/elected to (SELL|ROLL)/)).toBeNull();
   });
 
-  it('never asks the ledger for a contract this seat cannot see', async () => {
+  it('cannot leak a private contract even if one lands in this seat\'s projection', async () => {
+    // This used to assert the page never REQUESTED SealedBid/LPElection. The poll now reads the
+    // projection unfiltered and slices locally (one transfer instead of eight), so "what it asked
+    // for" no longer distinguishes anything — the wire read was always a WildcardFilter anyway.
+    // Serve both private contracts as if the ledger had handed them over, and pin the invariant
+    // that actually matters: nothing rendered is derived from them. Counts come from the
+    // contentless markers; the amounts never reach the page.
+    mockAcs([
+      acsRow('d1', '#pkg:Deal:ContinuationDeal', {
+        cv: 'Meridian CV I',
+        stage: 'Electing',
+        clearingPrice: '0.96',
+        refNav: '500000000.0',
+      }),
+      acsRow('b1', '#pkg:Auction:BidFiled', {
+        gp: ME_PARTY,
+        lpac: 'lpac',
+        buyer: 'continuum-buyer-x::ns',
+        dealId: 'M1',
+      }),
+      acsRow('e1', '#pkg:Election:ElectionFiled', { lp: 'continuum-lpExiting-x::ns', gp: ME_PARTY, dealId: 'M1' }),
+      acsRow('e2', '#pkg:Election:ElectionFiled', { lp: 'continuum-lpRolling-x::ns', gp: ME_PARTY, dealId: 'M1' }),
+      acsRow('sb1', '#pkg:Auction:SealedBid', {
+        buyer: 'continuum-buyer-x::ns',
+        dealId: 'M1',
+        pricePct: '0.9123456789',
+      }),
+      acsRow('le1', '#pkg:Election:LPElection', {
+        lp: 'continuum-lpExiting-x::ns',
+        dealId: 'M1',
+        rollNav: '0.0',
+        sellNav: '300000000.4242',
+      }),
+    ]);
     render(
       <SessionProvider>
         <DealPage />
       </SessionProvider>,
     );
     await screen.findByText('2 of 2 responded');
-    const asked = vi.mocked(reads.activeContracts).mock.calls.map(([, opts]) => opts?.templateId ?? '');
-    expect(asked).not.toContain('Auction:SealedBid');
-    expect(asked).not.toContain('Election:LPElection');
+    expect(screen.queryByText(/0\.9123456789/)).toBeNull();
+    expect(screen.queryByText(/300000000\.4242/)).toBeNull();
+    expect(screen.queryByText(/elected to (SELL|ROLL)/)).toBeNull();
   });
 });
 
@@ -243,29 +274,22 @@ describe('DealPage oversight — counts what it cannot read', () => {
 // can double-file for ONE LP. The deal page must dedupe by the LP party before treating that as
 // "2 of 2 responded" — otherwise a single LP's retry would wrongly advance the stepper.
 describe('DealPage oversight — dedupes ElectionFiled by LP', () => {
-  const marker = (id: string, templateId: string, args: Record<string, unknown>): ActiveContract => ({
-    contractId: id,
-    templateId,
-    args,
-  });
-
   beforeEach(() => {
     installBackend({
       me: { role: 'gp', party: ME_PARTY, custodianName: 'Fireblocks — GP treasury' },
       registry: { parties: { gp: ME_PARTY }, custodians: { gp: 'Fireblocks — GP treasury' } },
     });
-    vi.spyOn(reads, 'activeContracts').mockImplementation(async (_party, opts = {}) => {
-      const t = opts.templateId ?? '';
-      if (t.endsWith('Deal:ContinuationDeal'))
-        return [marker('d1', 't', { cv: 'Meridian CV I', stage: 'Electing', clearingPrice: '0.96', refNav: '500000000.0' })];
-      if (t.endsWith('Election:ElectionFiled'))
-        // Both markers are the SAME lp — a double-file, not two distinct LPs.
-        return [
-          marker('e1', 't', { lp: 'continuum-lpExiting-x::ns', gp: ME_PARTY, dealId: 'M1' }),
-          marker('e2', 't', { lp: 'continuum-lpExiting-x::ns', gp: ME_PARTY, dealId: 'M1' }),
-        ];
-      return [];
-    });
+    mockAcs([
+      acsRow('d1', '#pkg:Deal:ContinuationDeal', {
+        cv: 'Meridian CV I',
+        stage: 'Electing',
+        clearingPrice: '0.96',
+        refNav: '500000000.0',
+      }),
+      // Both markers are the SAME lp — a double-file, not two distinct LPs.
+      acsRow('e1', '#pkg:Election:ElectionFiled', { lp: 'continuum-lpExiting-x::ns', gp: ME_PARTY, dealId: 'M1' }),
+      acsRow('e2', '#pkg:Election:ElectionFiled', { lp: 'continuum-lpExiting-x::ns', gp: ME_PARTY, dealId: 'M1' }),
+    ]);
   });
   afterEach(() => {
     cleanup();

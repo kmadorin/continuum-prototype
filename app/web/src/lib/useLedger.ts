@@ -236,16 +236,13 @@ export function useLedger() {
        * crossed browser↔backend. Same inputs, same outputs (same `endsWith` match, same
        * order), one transfer.
        *
-       * NOT wired into every fan-out poll tick yet: several view test suites (DealPage,
-       * LPAC, personas.test.tsx's Advisor/Buyer/ExitingLP/RollingLP smoke tests) mock
-       * `reads.activeContracts` by routing on the per-call `opts.templateId`, which this call
-       * shape doesn't supply (it reads unfiltered). Converting those call sites would have
-       * required editing those tests to route differently, which changes the assertion, not
-       * just the plumbing — left as `myAcs` there. Safe to use anywhere a poll tick's mock
-       * doesn't discriminate by template (e.g. `mockResolvedValue([...])` for the whole tick).
+       * Every fan-out poll tick reads through this; `myAcs` remains for genuine one-off
+       * reads. Test doubles must serve BOTH shapes from one fixture — see `test/acs.ts`.
        */
       myAcsMany: async (suffixes: string[]): Promise<ActiveContract[][]> => {
-        const all = await reads.activeContracts(me);
+        // Pass an explicit (empty) opts so the call shape stays `(party, opts)` like every
+        // other read — mocks and assertions match on it.
+        const all = await reads.activeContracts(me, {});
         return suffixes.map((s) => all.filter((c) => c.templateId?.endsWith(s)));
       },
       /** Another party's projection (backend forces the session party, so honest). */

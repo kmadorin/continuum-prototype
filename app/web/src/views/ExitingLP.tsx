@@ -37,19 +37,19 @@ export default function ExitingLP({ embedded }: { embedded?: LpSection[] } = {})
   const [usdc, setUsdc] = useState<number>(0);
 
   const refresh = async (alive: () => boolean = () => true) => {
-    const [d, el, p, dg, of, it, dp, h, ap] = await Promise.all([
-      L.myAcs(R.deal),
-      L.myAcs(R.election),
-      L.myAcs(R.execDelegProp),
-      L.myAcs(R.execDeleg),
-      L.myAcs(R.interestOffer),
-      L.myAcs(R.interest),
-      L.myAcs(R.dealPart),
-      L.myAcs(R.holding),
+    const [d, el, p, dg, of, it, dp, h, ap] = await L.myAcsMany([
+      R.deal,
+      R.election,
+      R.execDelegProp,
+      R.execDeleg,
+      R.interestOffer,
+      R.interest,
+      R.dealPart,
+      R.holding,
       // The GP's Accept ARCHIVES the DealParticipation into an AcceptedParticipation
       // (Participation.daml:40-45). Reading only dealPart made the button re-arm after the GP
       // accepted, so a second click duplicated the proposal mid-ceremony.
-      L.myAcs(R.accPart),
+      R.accPart,
     ]);
     if (!alive()) return;
     // Epoch-scope the deal (no dealId field — key on `cv`) and the election. Party-only

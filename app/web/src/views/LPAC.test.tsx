@@ -7,16 +7,18 @@ import type { ReactNode } from 'react';
 import type { ActiveContract } from '../../../ledger-client/src/types';
 import { SessionProvider } from '../state/WalletSession';
 import { ToastProvider } from '../state/Toast';
-import { reads } from '../lib/useLedger';
 import { installBackend } from '../test/mockBackend';
+import { acsRow, mockAcs } from '../test/acs';
 import LPAC from './LPAC';
 
 const ME = 'continuum-lpac-demo::abc123';
-const deal = (stage: string): ActiveContract => ({
-  contractId: 'd1',
-  templateId: 't',
-  args: { cv: 'Meridian CV I', dealId: 'M1', stage, refNav: '500000000.0' },
-});
+const deal = (stage: string): ActiveContract =>
+  acsRow('d1', '#pkg:Deal:ContinuationDeal', {
+    cv: 'Meridian CV I',
+    dealId: 'M1',
+    stage,
+    refNav: '500000000.0',
+  });
 
 function mounted(node: ReactNode) {
   return render(
@@ -26,13 +28,10 @@ function mounted(node: ReactNode) {
   );
 }
 
-// Route reads by template suffix: the deal read returns our fixture, all else empty.
+// One ACS fixture for the seat — `mockAcs` serves it to filtered and unfiltered reads
+// alike, so this stays correct whether the view reads per-template or in one batch.
 function mockReads(dealStage: string | null) {
-  vi.spyOn(reads, 'activeContracts').mockImplementation(async (_party, opts) => {
-    const t = (opts as { templateId?: string })?.templateId ?? '';
-    if (t.includes('Deal:ContinuationDeal') && dealStage) return [deal(dealStage)];
-    return [];
-  });
+  mockAcs(dealStage ? [deal(dealStage)] : []);
 }
 
 describe('LPAC review queue + oversight mode', () => {
