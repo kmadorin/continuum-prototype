@@ -904,7 +904,78 @@
     </div>
   </section>
 
-  <!-- 5 · COMPETITIVE MAP — axes chosen so the two hardest rivals are both honestly placed:
+  <!-- 5 · BUSINESS — who pays, how much, why it compounds.
+       REGULATORY NOTE (load-bearing, do not soften): the SEC test for transaction-based
+       compensation is whether pay depends on the SIZE **OR SUCCESS** of a securities
+       transaction — disjunctive. A flat fee contingent on closing is still tied to success,
+       so flatness is NOT the safe harbour; NON-CONTINGENCY is. Hence "billed when the room
+       opens". Tiers are by party count, never by deal size, for the same reason.
+       Keep "secondary advisors and fund administrators" word-identical with the ask on the
+       closing slide — the ask depends on it. -->
+  <section class="slide" aria-label="Business model">
+    <div class="head" data-reveal>
+      <p class="eyebrow"><span class="n">07</span> &nbsp;Business model</p>
+      <div class="rule"></div>
+    </div>
+    <div class="stack center" style="flex:1; gap:30px;">
+      <div class="plist" data-reveal style="--prow-pad:32px">
+        <div class="prow"><span class="pl">Who pays</span><span class="pd">The&nbsp;secondary advisor or&nbsp;fund administrator. Our&nbsp;fee is&nbsp;a&nbsp;deal expense inside the&nbsp;0.75–1% formation budget that&nbsp;already pays legal and&nbsp;the&nbsp;fairness opinion.</span></div>
+        <div class="prow"><span class="pl">Price</span><span class="pd"><b style="color:var(--pale); font-weight:600">$150k a&nbsp;year</b> per&nbsp;firm, plus a&nbsp;room fee per&nbsp;close, priced on&nbsp;parties settled&nbsp;— never on&nbsp;deal size.
+          <span class="tiers">
+            <span class="t"><span class="tv">$100k</span><span class="tl">up&nbsp;to&nbsp;4 settling parties</span></span>
+            <span class="t"><span class="tv">$175k</span><span class="tl">5–8 parties&nbsp;— the&nbsp;typical single-asset CV</span></span>
+            <span class="t"><span class="tv">$300k</span><span class="tl">9+ parties, or&nbsp;multi-asset</span></span>
+          </span>
+        </span></div>
+        <div class="prow"><span class="pl">Earned at&nbsp;room opening</span><span class="pd">Not&nbsp;at&nbsp;close. Never a&nbsp;percentage, never contingent, never custody.</span></div>
+        <div class="prow"><span class="pl">Buyer side</span><span class="pd">Standing buyers keep credentials current and&nbsp;reuse them across every room&nbsp;— $40–50k a&nbsp;year each.</span></div>
+      </div>
+      <p class="subcap" data-reveal>The&nbsp;price points are&nbsp;a&nbsp;hypothesis. Ten&nbsp;advisor pricing conversations are&nbsp;the&nbsp;next milestone.</p>
+    </div>
+  </section>
+
+  <!-- 6 · MARKET — the circles hold REVENUE, never notional; the $233bn lives in the caption.
+       TAM is the CV formation-cost wallet (Mayer Brown 2026: capped formation costs converge
+       at 0.75–1% of transaction value) — the pot our fee is a line item inside. Revenue is
+       bound to that pot by design: size-linked compensation is a broker-dealer hallmark. -->
+  <section class="slide" aria-label="Market">
+    <div class="head" data-reveal>
+      <p class="eyebrow"><span class="n">06</span> &nbsp;Market</p>
+      <div class="rule"></div>
+      <span class="tag">We&nbsp;price the&nbsp;close, not&nbsp;the&nbsp;deal</span>
+    </div>
+    <div class="stack center" style="flex:1; min-height:0;">
+      <div class="rings" data-reveal>
+        <!-- viewBox MUST match the container's real aspect (1728x806) — a mismatched box makes
+             "slice" scale up and crop the outer arcs off-frame. Rings are concentric on the SOM
+             column centre (x=1440); radii are tuned so each ring's leftmost point clears the
+             label to its left, and SOM stays inside the right edge (1440+270=1710 < 1728). -->
+        <svg class="ringdeco" viewBox="0 0 1728 806" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <circle cx="1440" cy="403" r="1320" stroke-width="1.4" opacity="0.13"/>
+          <circle cx="1440" cy="403" r="780" stroke-width="1.4" opacity="0.19"/>
+          <circle cx="1440" cy="403" r="270" stroke="#6076F2" stroke-width="2" opacity="0.85"/>
+        </svg>
+        <div class="tcell">
+          <span class="tk">TAM</span>
+          <span class="tn">$950M</span>
+          <span class="td">Formation-cost wallet&nbsp;— 0.75–1% of&nbsp;every continuation-fund close</span>
+        </div>
+        <div class="tcell">
+          <span class="tk">SAM</span>
+          <span class="tn">$47M</span>
+          <span class="td">Every close in&nbsp;the&nbsp;room, at&nbsp;our fee card</span>
+        </div>
+        <div class="tcell som">
+          <span class="tk">SOM</span>
+          <span class="tn">$6M</span>
+          <span class="td">Year one: 20&nbsp;closes, 10&nbsp;platform licences</span>
+        </div>
+      </div>
+      <p class="srcline" data-reveal>source: <a href="https://www.mayerbrown.com/en/insights/publications/2026/07/building-a-defensible-process-gp-led-continuation-fund-transactions-in-2026" target="_blank" rel="noopener noreferrer">mayerbrown.com</a></p>
+    </div>
+  </section>
+
+  <!-- 7 · COMPETITIVE MAP — axes chosen so the two hardest rivals are both honestly placed:
        Nasdaq does the multilateral job but coordinates rather than settles; Securitize truly
        settles atomically but only bilaterally. Their presence is what proves the empty
        quadrant is hard to reach rather than gerrymandered. -->
@@ -952,77 +1023,6 @@
         <span class="alab">Coordinates the&nbsp;close<em>dataroom, workflow, sequential wires</em></span>
         <span class="alab" style="text-align:right">Settles it&nbsp;atomically<em>every leg together, or&nbsp;none</em></span>
       </div>
-    </div>
-  </section>
-
-  <!-- 6 · BUSINESS — who pays, how much, why it compounds.
-       REGULATORY NOTE (load-bearing, do not soften): the SEC test for transaction-based
-       compensation is whether pay depends on the SIZE **OR SUCCESS** of a securities
-       transaction — disjunctive. A flat fee contingent on closing is still tied to success,
-       so flatness is NOT the safe harbour; NON-CONTINGENCY is. Hence "billed when the room
-       opens". Tiers are by party count, never by deal size, for the same reason.
-       Keep "secondary advisors and fund administrators" word-identical with the ask on the
-       closing slide — the ask depends on it. -->
-  <section class="slide" aria-label="Business model">
-    <div class="head" data-reveal>
-      <p class="eyebrow"><span class="n">07</span> &nbsp;Business model</p>
-      <div class="rule"></div>
-    </div>
-    <div class="stack center" style="flex:1; gap:30px;">
-      <div class="plist" data-reveal style="--prow-pad:32px">
-        <div class="prow"><span class="pl">Who pays</span><span class="pd">The&nbsp;secondary advisor or&nbsp;fund administrator. Our&nbsp;fee is&nbsp;a&nbsp;deal expense inside the&nbsp;0.75–1% formation budget that&nbsp;already pays legal and&nbsp;the&nbsp;fairness opinion.</span></div>
-        <div class="prow"><span class="pl">Price</span><span class="pd"><b style="color:var(--pale); font-weight:600">$150k a&nbsp;year</b> per&nbsp;firm, plus a&nbsp;room fee per&nbsp;close, priced on&nbsp;parties settled&nbsp;— never on&nbsp;deal size.
-          <span class="tiers">
-            <span class="t"><span class="tv">$100k</span><span class="tl">up&nbsp;to&nbsp;4 settling parties</span></span>
-            <span class="t"><span class="tv">$175k</span><span class="tl">5–8 parties&nbsp;— the&nbsp;typical single-asset CV</span></span>
-            <span class="t"><span class="tv">$300k</span><span class="tl">9+ parties, or&nbsp;multi-asset</span></span>
-          </span>
-        </span></div>
-        <div class="prow"><span class="pl">Earned at&nbsp;room opening</span><span class="pd">Not&nbsp;at&nbsp;close. Never a&nbsp;percentage, never contingent, never custody.</span></div>
-        <div class="prow"><span class="pl">Buyer side</span><span class="pd">Standing buyers keep credentials current and&nbsp;reuse them across every room&nbsp;— $40–50k a&nbsp;year each.</span></div>
-      </div>
-      <p class="subcap" data-reveal>The&nbsp;price points are&nbsp;a&nbsp;hypothesis. Ten&nbsp;advisor pricing conversations are&nbsp;the&nbsp;next milestone.</p>
-    </div>
-  </section>
-
-  <!-- 7 · MARKET — the circles hold REVENUE, never notional; the $233bn lives in the caption.
-       TAM is the CV formation-cost wallet (Mayer Brown 2026: capped formation costs converge
-       at 0.75–1% of transaction value) — the pot our fee is a line item inside. Revenue is
-       bound to that pot by design: size-linked compensation is a broker-dealer hallmark. -->
-  <section class="slide" aria-label="Market">
-    <div class="head" data-reveal>
-      <p class="eyebrow"><span class="n">06</span> &nbsp;Market</p>
-      <div class="rule"></div>
-      <span class="tag">We&nbsp;price the&nbsp;close, not&nbsp;the&nbsp;deal</span>
-    </div>
-    <div class="stack center" style="flex:1; min-height:0;">
-      <div class="rings" data-reveal>
-        <!-- viewBox MUST match the container's real aspect (1728x806) — a mismatched box makes
-             "slice" scale up and crop the outer arcs off-frame. Rings are concentric on the SOM
-             column centre (x=1440); radii are tuned so each ring's leftmost point clears the
-             label to its left, and SOM stays inside the right edge (1440+270=1710 < 1728). -->
-        <svg class="ringdeco" viewBox="0 0 1728 806" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-          <circle cx="1440" cy="403" r="1320" stroke-width="1.4" opacity="0.13"/>
-          <circle cx="1440" cy="403" r="780" stroke-width="1.4" opacity="0.19"/>
-          <circle cx="1440" cy="403" r="270" stroke="#6076F2" stroke-width="2" opacity="0.85"/>
-        </svg>
-        <div class="tcell">
-          <span class="tk">TAM</span>
-          <span class="tn">$950M</span>
-          <span class="td">Formation-cost wallet&nbsp;— 0.75–1% of&nbsp;every continuation-fund close</span>
-        </div>
-        <div class="tcell">
-          <span class="tk">SAM</span>
-          <span class="tn">$47M</span>
-          <span class="td">Every close in&nbsp;the&nbsp;room, at&nbsp;our fee card</span>
-        </div>
-        <div class="tcell som">
-          <span class="tk">SOM</span>
-          <span class="tn">$6M</span>
-          <span class="td">Year one: 20&nbsp;closes, 10&nbsp;platform licences</span>
-        </div>
-      </div>
-      <p class="srcline" data-reveal>source: <a href="https://www.mayerbrown.com/en/insights/publications/2026/07/building-a-defensible-process-gp-led-continuation-fund-transactions-in-2026" target="_blank" rel="noopener noreferrer">mayerbrown.com</a></p>
     </div>
   </section>
 
